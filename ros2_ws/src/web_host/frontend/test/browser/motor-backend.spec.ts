@@ -37,28 +37,25 @@ test('多路电机后端提交双通道配置并按通道添加节点', async ({
   await expect(page.locator('#simTransport')).toHaveValue('multi');
   const rows = page.locator('[data-sim-route]');
   await expect(rows).toHaveCount(4);
-  await expect(rows.nth(3)).toHaveAccessibleName('MCU CAN4');
+  await expect(rows.nth(3)).toHaveAccessibleName('通道 4');
   await rows.nth(1).locator('[data-route-enabled]').check();
-  await rows.nth(1).locator('[data-route-ids]').fill('10-18');
   await page.locator('#simMultiFields').screenshot({path:test.info().outputPath('motor-routes.png')});
   await page.locator('#simBusIsolated').check();
   await page.locator('#btnMotorBackendStart').click();
   await expect.poll(() => requests.filter(r => r.service === '/bench/start_motor_backend').length).toBe(1);
   const request = requests.find(r => r.service === '/bench/start_motor_backend')!.args;
   expect(JSON.parse(request.sim_channels_json)).toEqual([
-    {bus:0,transport:'usbcanfd',device:0,channel:0,ids:'*'},
-    {bus:1,transport:'usbcanfd',device:0,channel:1,ids:'10-18'}]);
-  await expect(page.locator('#simMotorList')).toContainText('CAN1');
+    {bus:0,transport:'usbcanfd',device:0,channel:0},
+    {bus:1,transport:'usbcanfd',device:0,channel:1}]);
+  await expect(page.locator('#simMotorList')).toContainText('#1 CERB R48');
   await page.locator('#simMotorAddId').fill('37');
-  await page.locator('#simMotorAddBus').selectOption('1');
   await page.locator('#btnSimMotorAdd').click();
   await expect.poll(() => requests.filter(r => r.service === '/bench/motor_backend_command'
     && JSON.parse(r.args.request_json).cmd === 'add').length).toBe(1);
   const add = requests.find(r => r.service === '/bench/motor_backend_command'
     && JSON.parse(r.args.request_json).cmd === 'add')!;
-  expect(JSON.parse(add.args.request_json).bus).toBe(1);
-  await expect(page.locator('#simMotorHint')).toContainText('CAN2 故障：USB disconnected');
-  await expect(page.locator('#simMotorAddBus option[value="1"]')).toHaveJSProperty('disabled', true);
+  expect(JSON.parse(add.args.request_json).bus).toBeUndefined();
+  await expect(page.locator('#simMotorHint')).toContainText('通道 2 故障：USB disconnected');
   await page.screenshot({path:test.info().outputPath("motor-backend.png"),fullPage:true});
   expect(errors).toEqual([]);
 });

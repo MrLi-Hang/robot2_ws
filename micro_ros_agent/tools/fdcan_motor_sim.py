@@ -2527,7 +2527,13 @@ class CanMotorSimGroup:
         if command.get('cmd') == 'add':
             if mid in self.models:
                 return {'ok': False, 'error': f'id {mid} 已在模拟集合中'}
-            bus = command.get('bus', next(iter(self.buses)) if len(self.buses) == 1 else None)
+            if 'bus' not in command or command['bus'] is None:
+                healthy = [b for b in sorted(self.buses) if b not in self.failed_buses]
+                if not healthy:
+                    return {'ok': False, 'error': '没有可用的健康 CAN 通道'}
+                bus = min(healthy, key=lambda b: (len(self.buses[b].models), b))
+            else:
+                bus = command['bus']
         else:
             bus = next((bus for bus, sim in self.buses.items() if mid in sim.models), None)
             if 'bus' in command and command['bus'] != bus:

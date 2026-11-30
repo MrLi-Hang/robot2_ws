@@ -367,3 +367,23 @@ def test_multichannel_rejects_inaccessible_usb_before_start():
         manager.start(_request(transport='multi', sim_channels_json=json.dumps([
             {'bus': 0, 'transport': 'usbcanfd', 'device': 0, 'channel': 0, 'ids': '*'}])))
     assert not _creations(systemd)
+
+
+def test_multichannel_backend_accepts_channels_without_manual_ids():
+    systemd = _systemd()
+    manager = MotorSimProcessManager(
+        can_provider=lambda: [], serial_provider=lambda: [],
+        model_provider=lambda: ['half_body_robot'],
+        usbcanfd_provider=lambda: [{'index': 0, 'accessible': True}],
+        systemd=SystemdUnits(runner=systemd))
+    channels = [
+        {'bus': 0, 'transport': 'usbcanfd', 'device': 0, 'channel': 0},
+        {'bus': 1, 'transport': 'usbcanfd', 'device': 0, 'channel': 1},
+    ]
+    status = manager.start(_request(transport='multi', sim_channels_json=json.dumps(channels)))
+    assert status['config']['channels'] == [
+        {'bus': 0, 'transport': 'usbcanfd', 'device': 0, 'channel': 0, 'ids': 'auto'},
+        {'bus': 1, 'transport': 'usbcanfd', 'device': 0, 'channel': 1, 'ids': 'auto'},
+    ]
+    encoded = next(x for x in _exec_start(systemd) if x.startswith('sim_channels_json:='))
+    assert json.loads(encoded.split(':=', 1)[1]) == status['config']['channels']

@@ -930,6 +930,79 @@ static void test_duplicate_motor_id_across_buses_conflicts() {
   assert(events_contain(&ctx, MOTOR_CONTROL_EVENT_CONFIG_CONFLICT, 7));
 }
 
+// 旧总线已离线时，同协议同 motor_id 可无缝迁移到新总线并重新识别；双线同时在线仍冲突锁存。
+static void test_offline_motor_migrates_to_new_bus_and_reidentifies() {
+  motor_control_context_t ctx;
+  motor_control_init(&ctx, g_adapters, 2);
+
+  // 1) 在 bus 0 发现并绑定 Profile，授权并进入 ACTIVE。
+  motor_protocol_raw_frame_t f0 = vaxor_reply(7, 0.0, 0.0, 0.0, 100);
+  f0.bus_index = 0;
+  motor_control_on_raw_frame(&ctx, &f0);
+  size_t idx = 0;
+  assert(find_profile("vaxor_2550", &idx));
+  assert(motor_control_bind_profile(&ctx, 7, idx, 105));
+  f0 = vaxor_reply(7, 0.0, 0.0, 0.0, 110);
+  f0.bus_index = 0;
+  motor_control_on_raw_frame(&ctx, &f0);
+  motor_control_set_agent_connected(&ctx, true, 115);
+  assert(motor_control_set_authorization(&ctx, true, 116));
+  enable_test_motor(&ctx, 7, 117);
+  motor_control_command_snapshot_t s = make_snapshot(1, 118);
+  snapshot_add(&s, 7, 0.1f, 0.0f, 0.0f);
+  assert(motor_control_apply_command_snapshot(&ctx, &s, 118));
+  motor_control_service(&ctx, 119);
+  assert(entry_of(&ctx, 7)->bus_index == 0);
+  assert(entry_of(&ctx, 7)->motion_authorized);
+  assert(entry_of(&ctx, 7)->policy_enable);
+
+  // 2) 超时判定 OFFLINE。
+  motor_control_service(&ctx, 300);
+  assert(!entry_of(&ctx, 7)->online);
+  assert(entry_of(&ctx, 7)->lifecycle == MOTOR_CONTROL_LIFECYCLE_OFFLINE);
+  motor_control_event_t evs[32];
+  while (motor_control_drain_events(&ctx, evs, 32) > 0) {}
+
+  // 3) 从 bus 1 收到同 ID 的 VAXOR 反馈：应迁移到 bus 1 并走重连识别流，不触发冲突。
+  motor_protocol_raw_frame_t f1 = vaxor_reply(7, 0.0, 0.0, 0.0, 320);
+  f1.bus_index = 1;
+  motor_control_on_raw_frame(&ctx, &f1);
+  const motor_control_entry_t *e = entry_of(&ctx, 7);
+  assert(e != NULL);
+  assert(e->bus_index == 1);
+  assert(e->online);
+  assert(e->lifecycle == MOTOR_CONTROL_LIFECYCLE_IDENTIFYING);
+  assert(!e->motion_authorized);
+  assert(!e->policy_enable);
+  assert(!e->identity_read_done);
+  bool saw_reconnected = false;
+  bool saw_conflict = false;
+  size_t n = motor_control_drain_events(&ctx, evs, 32);
+  for (size_t i = 0; i < n; ++i) {
+    if (evs[i].type == MOTOR_CONTROL_EVENT_RECONNECTED && evs[i].motor_id == 7 && evs[i].bus_index == 1) {
+      saw_reconnected = true;
+    }
+    if (evs[i].type == MOTOR_CONTROL_EVENT_CONFIG_CONFLICT && evs[i].motor_id == 7) {
+      saw_conflict = true;
+    }
+  }
+  assert(saw_reconnected && !saw_conflict);
+
+  // 4) bus 1 在线期间从 bus 2 收到同 ID 帧 → 触发 CONFIG_CONFLICT。
+  motor_protocol_raw_frame_t f2 = vaxor_reply(7, 0.0, 0.0, 0.0, 330);
+  f2.bus_index = 2;
+  motor_control_on_raw_frame(&ctx, &f2);
+  assert(entry_of(&ctx, 7)->lifecycle == MOTOR_CONTROL_LIFECYCLE_CONFIG_CONFLICT);
+  assert(events_contain(&ctx, MOTOR_CONTROL_EVENT_CONFIG_CONFLICT, 7));
+
+  // 5) 静默超时后再从 bus 1 收帧 → 冲突锁存不自动解除。
+  motor_control_service(&ctx, 600);
+  motor_protocol_raw_frame_t f1_later = vaxor_reply(7, 0.0, 0.0, 0.0, 610);
+  f1_later.bus_index = 1;
+  motor_control_on_raw_frame(&ctx, &f1_later);
+  assert(entry_of(&ctx, 7)->lifecycle == MOTOR_CONTROL_LIFECYCLE_CONFIG_CONFLICT);
+}
+
 // 同总线同 motor_id 但协议身份不符 → CONFIG_CONFLICT（REV-08）。
 static void test_identity_conflict_same_bus_different_protocol() {
   motor_control_context_t ctx;
@@ -3009,6 +3082,7 @@ static void run_all_tests() {
   test_frame_creates_discovered_then_bind_readies();
   test_registry_capacity_48_rejects_overflow();
   test_duplicate_motor_id_across_buses_conflicts();
+  test_offline_motor_migrates_to_new_bus_and_reidentifies();
   test_identity_conflict_same_bus_different_protocol();
   test_enter_active_requires_auth_profile_snapshot();
   test_p0_requeue_after_downstream_failure();

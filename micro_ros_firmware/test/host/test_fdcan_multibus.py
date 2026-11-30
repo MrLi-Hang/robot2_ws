@@ -58,6 +58,39 @@ def test_invalid_routes_fail_before_open(rows, match):
     with pytest.raises(ValueError, match=match):
         load_routes().assign_nodes(rows, [1, 2])
 
+
+def test_auto_channels_partition_evenly_without_manual_bus_or_ids():
+    assign = load_routes().assign_nodes
+    routes_3 = assign([
+        {'transport': 'usbcanfd', 'device': 0, 'channel': 0},
+        {'transport': 'usbcanfd', 'device': 0, 'channel': 1},
+        {'transport': 'socketcan', 'endpoint': 'can0'},
+    ], list(range(1, 38)))
+    assert [r['bus'] for r in routes_3] == [0, 1, 2]
+    assert [len(r['node_ids']) for r in routes_3] == [13, 12, 12]
+    combined = [mid for r in routes_3 for mid in r['node_ids']]
+    assert combined == list(range(1, 38))
+
+    routes_2 = assign([
+        {'bus': 0, 'transport': 'usbcanfd', 'device': 0, 'channel': 0},
+        {'bus': 1, 'transport': 'usbcanfd', 'device': 0, 'channel': 1},
+    ], [1, 2, 3, 4, 5])
+    assert [r['node_ids'] for r in routes_2] == [[1, 2, 3], [4, 5]]
+
+    routes_1 = assign([{'transport': 'socketcan', 'endpoint': 'can0', 'ids': 'auto'}], [1, 2, 3])
+    assert [r['node_ids'] for r in routes_1] == [[1, 2, 3]]
+
+    with pytest.raises(ValueError, match='either all or no'):
+        assign([
+            {'bus': 0, 'transport': 'socketcan', 'endpoint': 'can0'},
+            {'transport': 'socketcan', 'endpoint': 'can1'},
+        ], [1, 2])
+    with pytest.raises(ValueError, match='cannot mix auto and remainder'):
+        assign([
+            {'bus': 0, 'transport': 'socketcan', 'endpoint': 'can0', 'ids': '*'},
+            {'bus': 1, 'transport': 'socketcan', 'endpoint': 'can1'},
+        ], [1, 2])
+
 class FakeSDK:
     def __init__(self):
         self.calls = []
@@ -213,18 +246,29 @@ def test_sync_and_sdo_stay_on_the_receiving_bus():
     assert ta.closed and tb.closed
 
 
-def test_dynamic_nodes_require_bus_and_keep_ids_globally_unique():
+def test_dynamic_nodes_auto_assign_bus_and_keep_ids_globally_unique():
     from fdcan_motor_sim import CanMotorSimGroup
     a, _ = make_bus(1); b, _ = make_bus(2)
     group = CanMotorSimGroup({0: a, 1: b})
     try:
-        assert not group.apply_control({'cmd': 'add', 'id': 3, 'kind': 'cerb'})['ok']
-        assert not group.apply_control({'cmd': 'add', 'id': 1, 'kind': 'cerb', 'bus': 1})['ok']
-        assert group.apply_control({'cmd': 'add', 'id': 3, 'kind': 'cerb', 'bus': 1})['ok']
-        assert 3 in b.models and 3 not in a.models
-        b.next_send[3] = [1.0]
-        assert group.apply_control({'cmd': 'remove', 'id': 3})['ok']
-        assert 3 not in b.next_send and 3 not in group.models
+        # 节点数相同时优先选较小编号的健康通道 (bus 0)，重复 ID 仍拒绝
+        assert not group.apply_control({'cmd': 'add', 'id': 1, 'kind': 'cerb'})['ok']
+        res3 = group.apply_control({'cmd': 'add', 'id': 3, 'kind': 'cerb'})
+        assert res3['ok'] and res3['bus'] == 0
+        assert 3 in a.models and 3 not in b.models
+        # bus 0 现有 2 台、bus 1 有 1 台，下一次自动分到 bus 1
+        res4 = group.apply_control({'cmd': 'add', 'id': 4, 'kind': 'cerb'})
+        assert res4['ok'] and res4['bus'] == 1
+        assert 4 in b.models and 4 not in a.models
+        # 若 bus 0 故障，则自动跳过 bus 0 只选健康通道 bus 1
+        group.failed_buses[0] = 'disconnected'
+        res5 = group.apply_control({'cmd': 'add', 'id': 5, 'kind': 'cerb'})
+        assert res5['ok'] and res5['bus'] == 1
+        group.failed_buses[1] = 'disconnected'
+        assert not group.apply_control({'cmd': 'add', 'id': 6, 'kind': 'cerb'})['ok']
+        b.next_send[4] = [1.0]
+        assert group.apply_control({'cmd': 'remove', 'id': 4})['ok']
+        assert 4 not in b.next_send and 4 not in group.models
     finally:
         group.close()
 

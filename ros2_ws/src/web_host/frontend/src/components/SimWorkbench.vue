@@ -22,7 +22,6 @@ interface RouteEntry {
   device: string;
   channel: string;
   endpoint: string;
-  ids: string;
 }
 
 interface DeviceOptions {
@@ -60,7 +59,6 @@ const busIsolated = ref<boolean>(false);
 const motorAddId = ref<string>('');
 const motorAddKind = ref<string>('cerb');
 const motorAddModel = ref<string>('r48');
-const motorAddBus = ref<string>('');
 
 const simResult = ref<{ text: string; kind: '' | 'ok' | 'err' }>({ text: '', kind: '' });
 const backendResult = ref<{ text: string; kind: '' | 'ok' | 'err' }>({ text: '', kind: '' });
@@ -88,8 +86,8 @@ let restoredBackendRoutes = '';
 
 function initRoutes(savedRoutes: any[]): RouteEntry[] {
   const list = Array.isArray(savedRoutes) ? savedRoutes : [
-    { bus: 0, transport: 'usbcanfd', device: 0, channel: 0, ids: '*' },
-    { bus: 1, transport: 'usbcanfd', device: 0, channel: 1, ids: '' },
+    { bus: 0, transport: 'usbcanfd', device: 0, channel: 0 },
+    { bus: 1, transport: 'usbcanfd', device: 0, channel: 1 },
   ];
   return [0, 1, 2, 3].map(bus => {
     const r = list.find((item: any) => item.bus === bus);
@@ -100,7 +98,6 @@ function initRoutes(savedRoutes: any[]): RouteEntry[] {
       device: r?.device !== undefined && r?.device !== null ? String(r.device) : '0',
       channel: String(r?.channel ?? (bus % 2)),
       endpoint: r?.endpoint || '',
-      ids: r?.ids ?? '',
     };
   });
 }
@@ -162,14 +159,6 @@ const modelPlaceholder = computed(() =>
     : '选择仿真模型',
 );
 
-const motorBusEntries = computed(() =>
-  (motorSim.value.channels || []).map((c: any) => ({
-    value: String(c.bus),
-    label: `MCU CAN${c.bus + 1}`,
-    disabled: Boolean(c.error),
-  })),
-);
-
 function pickValue(current: string, entries: { value: string; disabled?: boolean }[], preferred = ''): string {
   const desired = current || preferred;
   if (entries.some(e => e.value === desired)) return desired;
@@ -185,7 +174,6 @@ function readRoutes() {
     const route: Record<string, any> = {
       bus: r.bus,
       transport: r.transport,
-      ids: r.ids.trim(),
     };
     if (r.transport === 'usbcanfd') {
       route.device = r.device === '' ? null : Number(r.device);
@@ -346,7 +334,9 @@ const simStateText = computed(() => {
 
 function describeBackendConfig(config: any) {
   if (!config) return '';
-  const endpoint = config.channels?.map((r: any) => `CAN${r.bus + 1}`).join(' / ')
+  const endpoint = config.channels?.map((r: any) =>
+    r.transport === 'usbcanfd' ? `usbcanfd#${r.device ?? 0}-ch${r.channel}` : r.endpoint,
+  ).filter(Boolean).join(' / ')
     || config.sim_tty || config.sim_interface || config.motor_sim_control_socket || '';
   return [config.transport, config.model, endpoint].filter(Boolean).join(' · ');
 }
@@ -399,10 +389,9 @@ async function refreshMotorSim() {
     const failed = channels.filter((c: any) => c.error);
     let hint = `${motorSim.value.motors.length} 台在模拟`;
     if (failed.length) {
-      hint += ` · ${failed.map((c: any) => `CAN${c.bus + 1} 故障：${c.error}`).join('；')}`;
+      hint += ` · ${failed.map((c: any) => `通道 ${c.bus + 1} 故障：${c.error}`).join('；')}`;
     }
     motorHint.value = hint;
-    motorAddBus.value = pickValue(motorAddBus.value, motorBusEntries.value, '');
   } catch (error: any) {
     motorSim.value = { motors: [], channels: [] };
     motorHint.value = `控制通道不可用：${error.message}`;
@@ -583,7 +572,6 @@ function addMotor() {
     return;
   }
   const command: Record<string, any> = { cmd: 'add', id, kind: motorAddKind.value };
-  if (motorSim.value.channels?.length) command.bus = Number(motorAddBus.value);
   if (command.kind === 'cerb') command.model = motorAddModel.value;
   motorAddId.value = '';
   void sendMotorCommand(command, `添加电机 ${id}`);
@@ -788,9 +776,9 @@ onBeforeUnmount(() => {
         </div>
 
         <div id="simMultiFields" class="sim-panel" :hidden="transport !== 'multi'">
-          <p class="sim-hint tiny muted">每路独立收发。节点 ID 可写 1-9,12，只加载填写的电机；* 加载其余模型电机，留空只开启通道。不同通道不能重复分配节点。</p>
-          <div v-for="route in routes" :key="route.bus" class="sim-grid sim-channel-route" :data-sim-route="route.bus" role="group" :aria-label="`MCU CAN${route.bus + 1}`">
-            <label class="check"><input v-model="route.enabled" type="checkbox" data-route-enabled :disabled="routeLocked" @change="syncRouteFields(route)" />MCU CAN{{ route.bus + 1 }}{{ route.bus === 3 ? ' (SPI)' : '' }}</label>
+          <p class="sim-hint tiny muted">勾选接入的 CAN 通道，模型电机自动均匀分配到各通道，保证 ID 不冲突。</p>
+          <div v-for="route in routes" :key="route.bus" class="sim-grid sim-channel-route" :data-sim-route="route.bus" role="group" :aria-label="`通道 ${route.bus + 1}`">
+            <label class="check"><input v-model="route.enabled" type="checkbox" data-route-enabled :disabled="routeLocked" @change="syncRouteFields(route)" />通道 {{ route.bus + 1 }}</label>
             <label class="sim-field">接口类型
               <select v-model="route.transport" data-route-transport :disabled="routeLocked || !route.enabled" @change="syncRouteFields(route)">
                 <option value="usbcanfd">创芯 USB-CAN FD</option>
@@ -816,9 +804,6 @@ onBeforeUnmount(() => {
                 <option v-for="entry in (route.transport === 'socketcan' ? canEntries : serialEntries)" :key="entry.value" :value="entry.value" :disabled="entry.disabled">{{ entry.label }}</option>
               </select>
             </label>
-            <label class="sim-field">模拟节点 ID
-              <input v-model="route.ids" data-route-ids type="text" placeholder="例如 1-9、12 或 *" spellcheck="false" :disabled="routeLocked || !route.enabled" @change="syncRouteFields(route)" />
-            </label>
           </div>
         </div>
 
@@ -838,12 +823,6 @@ onBeforeUnmount(() => {
             <span id="simMotorHint" class="tiny muted" aria-live="polite">{{ motorHint }}</span>
           </div>
           <div class="sim-motor-add">
-            <label id="simMotorAddBusField" :hidden="!motorBusEntries.length">通道
-              <select id="simMotorAddBus" v-model="motorAddBus">
-                <option value="">选择通道</option>
-                <option v-for="entry in motorBusEntries" :key="entry.value" :value="entry.value" :disabled="entry.disabled">{{ entry.label }}</option>
-              </select>
-            </label>
             <label>ID<input id="simMotorAddId" v-model="motorAddId" type="number" min="1" max="127" step="1" inputmode="numeric" /></label>
             <label>协议
               <select id="simMotorAddKind" v-model="motorAddKind">
@@ -861,7 +840,7 @@ onBeforeUnmount(() => {
           </div>
           <div id="simMotorList" class="sim-motor-list">
             <div v-for="motor in motorSim.motors" :key="motor.id" :class="motor.linked ? 'sim-motor-row' : 'sim-motor-row offline'">
-              <span class="sim-motor-label">#{{ motor.id }} {{ motor.kind.toUpperCase() }}{{ motor.model ? ` ${motor.model.toUpperCase()}` : '' }}{{ Number.isInteger(motor.bus) ? ` · CAN${motor.bus + 1}` : '' }}</span>
+              <span class="sim-motor-label">#{{ motor.id }} {{ motor.kind.toUpperCase() }}{{ motor.model ? ` ${motor.model.toUpperCase()}` : '' }}</span>
               <span class="sim-motor-joint tiny muted" :title="motor.joint ? `Gazebo 关节：${motor.joint}` : '不在 joint-map：只走线协议的假节点（反馈取内部假 plant）'">{{ motor.joint || '裸节点' }}</span>
               <span :class="motor.linked ? 'ok' : 'warn'">{{ !motor.linked ? '已断开' : motor.enabled ? '在线·使能' : '在线' }}</span>
               <button class="secondary" data-action="link" :data-id="motor.id" :data-up="motor.linked ? '0' : '1'" :title="motor.linked ? '停止该台的一切帧（反馈/SDO 应答），固件将判其离线' : '恢复发帧；固件会重新识别该台（RECONNECTED）'" @click="toggleMotorLink(motor)">{{ motor.linked ? '断开' : '恢复' }}</button>

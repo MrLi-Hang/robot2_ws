@@ -24,19 +24,38 @@ def parse_ids(value):
     return result
 
 
+def _partition_evenly(ids, count):
+    ordered = sorted(ids)
+    if count <= 0:
+        return []
+    base, extra = divmod(len(ordered), count)
+    chunks = []
+    offset = 0
+    for index in range(count):
+        size = base + (1 if index < extra else 0)
+        chunks.append(ordered[offset:offset + size])
+        offset += size
+    return chunks
+
+
 def validate_routes(rows):
     if not isinstance(rows, list) or not 1 <= len(rows) <= 4:
         raise ValueError('channels must contain 1..4 routes')
-    routes = []; buses = set(); endpoints = set(); assigned = set(); remainder = False
-    for row in rows:
+    has_bus = [('bus' in row and row['bus'] is not None) if isinstance(row, dict) else False for row in rows]
+    if any(has_bus) and not all(has_bus):
+        raise ValueError('either all or no channels may specify bus')
+    routes = []; buses = set(); endpoints = set(); assigned = set(); remainder = False; auto_used = False
+    for index, row in enumerate(rows):
         if not isinstance(row, dict):
             raise ValueError('each channel must be an object')
-        bus = row.get('bus')
+        bus = row['bus'] if has_bus[index] else index
         if type(bus) is not int or not 0 <= bus <= 3 or bus in buses:
             raise ValueError('duplicate or invalid MCU bus (expected 0..3)')
         buses.add(bus)
         kind = row.get('transport')
-        route = {'bus': bus, 'transport': kind, 'ids': row.get('ids', '')}
+        raw_ids = row.get('ids')
+        norm_ids = 'auto' if raw_ids is None or raw_ids == 'auto' else raw_ids
+        route = {'bus': bus, 'transport': kind, 'ids': norm_ids}
         if kind == 'usbcanfd':
             device, channel = row.get('device', 0), row.get('channel')
             if type(device) is not int or not 0 <= device < 8:
@@ -59,9 +78,15 @@ def validate_routes(rows):
             raise ValueError('duplicate physical endpoint')
         endpoints.add(endpoint)
         if route['ids'] == '*':
+            if auto_used:
+                raise ValueError('cannot mix auto and remainder (*) channels')
             if remainder:
                 raise ValueError('only one remainder (*) channel is allowed')
             remainder = True
+        elif route['ids'] == 'auto':
+            if remainder:
+                raise ValueError('cannot mix auto and remainder (*) channels')
+            auto_used = True
         else:
             ids = parse_ids(route['ids'])
             if ids & assigned:
@@ -72,16 +97,23 @@ def validate_routes(rows):
 
 
 def assign_nodes(rows, node_ids):
-    """Select model nodes per route; omitted nodes stay unloaded unless '*' selects them."""
+    """Select model nodes per route; auto routes partition evenly without ID conflicts."""
     routes = validate_routes(rows)
     known = set(node_ids)
     if len(known) != len(node_ids):
         raise ValueError('duplicate model IDs across buses/protocols')
-    explicit = set().union(*(parse_ids(r['ids']) for r in routes if r['ids'] != '*'))
+    explicit = set().union(*(parse_ids(r['ids']) for r in routes if r['ids'] not in ('*', 'auto')))
     if explicit - known:
         raise ValueError(f'unknown model node IDs: {sorted(explicit - known)}')
+    remaining = sorted(known - explicit)
+    auto_routes = [r for r in routes if r['ids'] == 'auto']
+    if auto_routes:
+        for route, chunk in zip(auto_routes, _partition_evenly(remaining, len(auto_routes))):
+            route['node_ids'] = chunk
     for route in routes:
-        route['node_ids'] = sorted(known - explicit if route['ids'] == '*' else parse_ids(route['ids']))
+        if route['ids'] == 'auto':
+            continue
+        route['node_ids'] = list(remaining) if route['ids'] == '*' else sorted(parse_ids(route['ids']))
     return routes
 
 

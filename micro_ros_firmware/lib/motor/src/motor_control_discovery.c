@@ -1,8 +1,9 @@
 // motor_control 发现与注册：原始帧 → adapter 归属 → 注册表条目 → 解码 → 生命周期/冲突/故障处理。
 //
-// 注册表以全局唯一 uint16 motor_id 为键（当前派生自厂家 node 号，由部署保证全局唯一）。同 motor_id
-// 跨总线/跨协议身份不符 → CONFIG_CONFLICT：禁运动、出事件，**禁止后到数据覆盖旧表项**；冲突态穿越
-// OFFLINE/重连保持锁存，不存在自动解除路径（只能整机重启或未来的显式运维接口）。
+// 注册表以全局唯一 uint16 motor_id 为键（当前派生自厂家 node 号，由部署保证全局唯一）。同协议下
+// 旧总线已离线时允许迁移到新总线并重新走重连识别流；同 motor_id 同时在多条总线在线或跨协议身份
+// 不符 → CONFIG_CONFLICT：禁运动、出事件，**禁止后到数据覆盖旧表项**；冲突态穿越 OFFLINE/重连
+// 保持锁存，不存在自动解除路径（只能整机重启或未来的显式运维接口）。
 // 重连重新走 DISCOVERED 流（不直达 READY）：旧运动授权与目标被清除，Profile 保留时由 service 的
 // 识别流推进收敛到 READY_DISABLED。
 
@@ -124,16 +125,30 @@ void motor_control_on_raw_frame(motor_control_context_t *ctx,
     motor_control_push_event(ctx, frame->rx_tick_ms,
         MOTOR_CONTROL_EVENT_DISCOVERED, node,
         frame->bus_index, MOTOR_CONTROL_FAULT_NONE, 0U);
-  } else if (entry->bus_index != frame->bus_index || entry->adapter != adapter) {
-    // 同 motor_id 出现在别的总线/别的协议 → 冲突，不后到覆盖（REV-08）。
-    latch_config_conflict(ctx, entry, frame->rx_tick_ms);
-    return;
-  } else if (entry->lifecycle == MOTOR_CONTROL_LIFECYCLE_CONFIG_CONFLICT) {
-    // 冲突锁存：一致侧的帧只刷新在线观测，绝不自动解除冲突（§9.3）。
-    entry->last_rx_tick_ms = frame->rx_tick_ms;
-    return;
-  } else if (!entry->online ||
-      entry->lifecycle == MOTOR_CONTROL_LIFECYCLE_OFFLINE) {
+  } else {
+    if (entry->lifecycle == MOTOR_CONTROL_LIFECYCLE_CONFIG_CONFLICT) {
+      // 冲突锁存：一致侧的帧只刷新在线观测，绝不自动解除冲突（§9.3）。
+      if (entry->bus_index == frame->bus_index && entry->adapter == adapter) {
+        entry->last_rx_tick_ms = frame->rx_tick_ms;
+      }
+      return;
+    }
+    if (entry->adapter != adapter) {
+      // 同 motor_id 跨协议身份不符 → 冲突，不后到覆盖（REV-08）。
+      latch_config_conflict(ctx, entry, frame->rx_tick_ms);
+      return;
+    }
+    if (entry->bus_index != frame->bus_index) {
+      if (entry->online && entry->lifecycle != MOTOR_CONTROL_LIFECYCLE_OFFLINE) {
+        // 同 motor_id 在旧总线仍在线时出现在另一条总线 → 冲突。
+        latch_config_conflict(ctx, entry, frame->rx_tick_ms);
+        return;
+      }
+      // 旧总线已离线：允许随新帧迁移到新总线，并继续走下方重连识别流。
+      entry->bus_index = frame->bus_index;
+    }
+    if (!entry->online ||
+        entry->lifecycle == MOTOR_CONTROL_LIFECYCLE_OFFLINE) {
     // 重新上线：重新走 DISCOVERED 流（ARD §36），不直达 READY；
     // 旧运动授权/目标不复用（§10.4）；诊断残留一并清除。
     entry->online = true;
@@ -174,6 +189,7 @@ void motor_control_on_raw_frame(motor_control_context_t *ctx,
     motor_control_push_event(ctx, frame->rx_tick_ms,
         MOTOR_CONTROL_EVENT_RECONNECTED, entry->motor_id,
         entry->bus_index, MOTOR_CONTROL_FAULT_NONE, 0U);
+    }
   }
 
   entry->last_rx_tick_ms = frame->rx_tick_ms;
