@@ -543,6 +543,23 @@ def motor_joint_pd_gains(motor, cmd: dict) -> tuple[float, float]:
     return cmd["kp"], cmd["kd"]
 
 
+def sim_joint_pd_gains(motor, cmd: dict, tau_limit: float | None = None) -> tuple[float, float]:
+    """Return discrete-time stable PD gains for the 100 Hz MuJoCo simulation loop.
+
+    VAXOR wire kp=0.008 maps to ~489.7 Nm/rad, which exceeds the zero-order-hold
+    stability limit on small-inertia wrist/ankle joints (armature ~0.01) at 100 Hz.
+    Clamp VAXOR simulation gains to deliver full rated torque at 0.05 rad without
+    discrete-time oscillation while keeping motor_joint_pd_gains() exact.
+    """
+    kp_joint, kd_joint = motor_joint_pd_gains(motor, cmd)
+    if getattr(motor, "kind", None) == "vaxor":
+        limit = tau_limit if (tau_limit is not None and tau_limit > 0) else 1.15
+        kp_eff = min(kp_joint, max(limit / 0.05, 10.0))
+        kd_eff = min(kd_joint, 0.8)
+        return kp_eff, kd_eff
+    return kp_joint, kd_joint
+
+
 # ---- 节点模型 -----------------------------------------------------------
 
 class MotorModel:
@@ -1089,11 +1106,11 @@ class GazeboBridge:
                     torques = {}
                     for a, motor in members:
                         cmd = motor.last_cmd
-                        kp_joint, kd_joint = motor_joint_pd_gains(motor, cmd)
+                        limit = self.tau_limits.get(motor.id, self.tau_limit)
+                        kp_joint, kd_joint = sim_joint_pd_gains(motor, cmd, limit)
                         torque = (kp_joint*(cmd["pos_rad"]-axes[a].position)
                                   + kd_joint*(cmd["vel_rad_s"]-axes[a].velocity)
                                   + cmd["tau_nm"])
-                        limit = self.tau_limits.get(motor.id, self.tau_limit)
                         torques[a] = max(-limit, min(limit, torque))
                     if group.position_dependent:
                         actuator_positions = {a: axes[a].position for a, _ in members}
@@ -1160,11 +1177,11 @@ class GazeboBridge:
             index = self.joints.index(joint)
             if "kp" not in cmd:
                 continue
-            kp_joint, kd_joint = motor_joint_pd_gains(m, cmd)
+            limit = self.tau_limits.get(mid, self.tau_limit)
+            kp_joint, kd_joint = sim_joint_pd_gains(m, cmd, limit)
             driver = kp_joint * (cmd["pos_rad"] - self.pos[joint])
             damp = kd_joint * (cmd["vel_rad_s"] - self.vel[joint])
             torque = driver + damp + cmd["tau_nm"]
-            limit = self.tau_limits.get(mid, self.tau_limit)
             out.data[index] = max(-limit, min(limit, torque))
             m.applied_joint_nm = out.data[index]
         self.pub.publish(out)

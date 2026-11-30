@@ -580,14 +580,16 @@ _vaxor_m.last_cmd = {"kp": 0.008, "kd": 1.0, "pos_rad": 0.001, "vel_rad_s": -0.1
 _kp_v, _kd_v = MODULE.motor_joint_pd_gains(_vaxor_m, _vaxor_m.last_cmd)
 assert abs(_kp_v - (0.008 / 0.001115) * 50.0 * 1.365) < 1e-6
 assert abs(_kd_v - (1.0 / 85.636) * 50.0 * 1.365) < 1e-6
+_kp_eff, _kd_eff = MODULE.sim_joint_pd_gains(_vaxor_m, _vaxor_m.last_cmd, 1.15)
+assert _kp_eff <= 25.0 and _kd_eff <= 0.8
 _vb = _bridge()
 _vb.joint_map = {7: "joint_link1"}
 _vb.joints = ["joint_link1"]
 _vb.tau_limits = {7: 1.15}
 _vb.publish_commands({7: _vaxor_m})
-_expected_v_torque = _kp_v * 0.001 + _kd_v * (-0.1)
+_expected_v_torque = _kp_eff * 0.001 + _kd_eff * (-0.1)
 assert abs(_vaxor_m.applied_joint_nm - _expected_v_torque) < 1e-9
-_vaxor_m.last_cmd["pos_rad"] = 0.1
+_vaxor_m.last_cmd = {"kp": 0.008, "kd": 1.0, "pos_rad": 0.05, "vel_rad_s": 0.0, "tau_nm": 0.0}
 _vb.publish_commands({7: _vaxor_m})
 assert _vaxor_m.applied_joint_nm == 1.15
 
