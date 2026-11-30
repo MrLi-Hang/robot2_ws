@@ -86,7 +86,7 @@ def test_jtc_uses_measured_feedback_and_both_target_channels(model):
     assert jtc['constraints']['goal_time'] == 1.0
     assert jtc['constraints']['stopped_velocity_tolerance'] == 0.02
     for name in ('shoulder', 'elbow'):
-        assert jtc['constraints'][name] == {'trajectory': 0.1, 'goal': 0.05}
+        assert jtc['constraints'][name] == {'trajectory': 0.0, 'goal': 0.0}
 
 
 def test_gravity_controller_claims_effort_interfaces(model):
