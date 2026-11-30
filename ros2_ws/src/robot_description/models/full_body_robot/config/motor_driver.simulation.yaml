@@ -52,16 +52,16 @@ motor_hardware:
       type: cerb_r48_101
       bus: arm
       command:
-        kp: 80.0
-        kd: 2.0
+        kp: 120.0
+        kd: 2.5
     motor_07:
       id: 7
       joint: left_shoulder_flange_linkage
       type: cerb_r48_101
       bus: arm
       command:
-        kp: 80.0
-        kd: 2.0
+        kp: 120.0
+        kd: 2.5
     motor_08:
       id: 8
       joint: left_shoulder_pitch
@@ -84,24 +84,24 @@ motor_hardware:
       type: cerb_r48_101
       bus: arm
       command:
-        kp: 80.0
-        kd: 2.0
+        kp: 120.0
+        kd: 2.5
     motor_11:
       id: 11
       joint: left_elbow_pitch
       type: cerb_r48_101
       bus: arm
       command:
-        kp: 80.0
-        kd: 2.0
+        kp: 120.0
+        kd: 2.5
     motor_12:
       id: 12
       joint: left_forearm_yaw
       type: cerb_r48_101
       bus: arm
       command:
-        kp: 80.0
-        kd: 2.0
+        kp: 120.0
+        kd: 2.5
     motor_13:
       id: 13
       joint: left_wrist_flange_proximal
@@ -124,16 +124,16 @@ motor_hardware:
       type: cerb_r48_101
       bus: arm
       command:
-        kp: 80.0
-        kd: 2.0
+        kp: 120.0
+        kd: 2.5
     motor_16:
       id: 16
       joint: right_shoulder_flange_linkage
       type: cerb_r48_101
       bus: arm
       command:
-        kp: 80.0
-        kd: 2.0
+        kp: 120.0
+        kd: 2.5
     motor_17:
       id: 17
       joint: right_shoulder_pitch
@@ -156,24 +156,24 @@ motor_hardware:
       type: cerb_r48_101
       bus: arm
       command:
-        kp: 80.0
-        kd: 2.0
+        kp: 120.0
+        kd: 2.5
     motor_20:
       id: 20
       joint: right_elbow_pitch
       type: cerb_r48_101
       bus: arm
       command:
-        kp: 80.0
-        kd: 2.0
+        kp: 120.0
+        kd: 2.5
     motor_21:
       id: 21
       joint: right_forearm_yaw
       type: cerb_r48_101
       bus: arm
       command:
-        kp: 80.0
-        kd: 2.0
+        kp: 120.0
+        kd: 2.5
     motor_22:
       id: 22
       joint: right_wrist_flange_proximal
@@ -220,24 +220,24 @@ motor_hardware:
       type: cerb_r48_101
       bus: arm
       command:
-        kp: 80.0
-        kd: 2.0
+        kp: 120.0
+        kd: 2.5
     motor_28:
       id: 28
       joint: left_shank_yaw
       type: cerb_r48_101
       bus: arm
       command:
-        kp: 80.0
-        kd: 2.0
+        kp: 120.0
+        kd: 2.5
     motor_29:
       id: 29
       joint: left_ankle_pitch
       type: cerb_r48_101
       bus: arm
       command:
-        kp: 80.0
-        kd: 2.0
+        kp: 120.0
+        kd: 2.5
     motor_30:
       id: 30
       joint: left_ankle_roll
@@ -276,24 +276,24 @@ motor_hardware:
       type: cerb_r48_101
       bus: arm
       command:
-        kp: 80.0
-        kd: 2.0
+        kp: 120.0
+        kd: 2.5
     motor_35:
       id: 35
       joint: right_shank_yaw
       type: cerb_r48_101
       bus: arm
       command:
-        kp: 80.0
-        kd: 2.0
+        kp: 120.0
+        kd: 2.5
     motor_36:
       id: 36
       joint: right_ankle_pitch
       type: cerb_r48_101
       bus: arm
       command:
-        kp: 80.0
-        kd: 2.0
+        kp: 120.0
+        kd: 2.5
     motor_37:
       id: 37
       joint: right_ankle_roll
