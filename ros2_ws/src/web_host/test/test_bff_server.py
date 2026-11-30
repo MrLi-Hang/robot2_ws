@@ -550,3 +550,30 @@ def test_ros_gateway_refreshes_stale_and_future_control_stamps():
     second = gw._fresh_control_stamp_ns(None, monotonic=True)
     assert first == fake_now
     assert second == fake_now + 1
+
+
+def test_bench_gravity_gain_forwards_effort_gain(tmp_path):
+    gw = MockRosGateway()
+    gw.start()
+    calls = []
+
+    def _fake_service(service_name, service_type, payload, timeout_s=5.0):
+        calls.append((service_name, service_type, payload))
+        return {'ok': True, 'error': '', 'status_json': '{}'}
+
+    gw.call_service = _fake_service
+    app = create_app(ros_gateway=gw, web_root=tmp_path, motion_data_dir=tmp_path)
+    with TestClient(app) as client:
+        lease = client.post('/api/control/lease/acquire', json={'client_id': 'c1'}).json()
+        res = client.post(
+            '/api/bench/gravity/gain',
+            json={'gain': 0.5},
+            headers={'X-Client-Id': 'c1', 'X-Lease-Token': lease['token']},
+        )
+        assert res.status_code == 200
+        assert res.json()['ok'] is True
+    assert calls == [(
+        '/bench/set_gravity_feedforward_gain',
+        'bench_msgs/srv/SetGravityFeedforwardGain',
+        {'effort_gain': 0.5},
+    )]

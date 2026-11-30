@@ -171,6 +171,7 @@ def test_ros_environment_keeps_only_whitelisted_entries() -> None:
         'AMENT_PREFIX_PATH': '/opt/ros/humble:/ws/install/robot_sim',
         'ROS_DOMAIN_ID': '0',
         'RMW_IMPLEMENTATION': 'rmw_fastrtps_cpp',
+        'FASTRTPS_DEFAULT_PROFILES_FILE': '/etc/fastdds_udp_localhost.xml',
         'LD_LIBRARY_PATH': '/opt/ros/humble/lib',
         'PATH': '/usr/bin',
         'PYTHONPATH': '/opt/ros/humble/lib/python3.10/site-packages',
@@ -181,6 +182,7 @@ def test_ros_environment_keeps_only_whitelisted_entries() -> None:
     assert kept['AMENT_PREFIX_PATH'].endswith('install/robot_sim')
     assert kept['ROS_DOMAIN_ID'] == '0'
     assert kept['RMW_IMPLEMENTATION'] == 'rmw_fastrtps_cpp'
+    assert kept['FASTRTPS_DEFAULT_PROFILES_FILE'] == '/etc/fastdds_udp_localhost.xml'
     assert kept['LD_LIBRARY_PATH'] == '/opt/ros/humble/lib'
     assert kept['PATH'] == '/usr/bin'
     assert 'EDITOR' not in kept

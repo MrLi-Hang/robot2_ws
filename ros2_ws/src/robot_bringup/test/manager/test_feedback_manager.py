@@ -650,3 +650,16 @@ def test_feedback_inventory_faulted_reports_online_faults():
     assert inventory.observe(frame, now, 1.0)
     assert inventory.faulted(now, 1.0) == [2, 3]
     assert inventory.faulted(now, 1.5) == []
+
+
+def test_inherited_fastrtps_profile_converges_without_restart_loop(setup_feedback, clock):
+    manager, fake = setup_feedback
+    manager._systemd._environ['FASTRTPS_DEFAULT_PROFILES_FILE'] = '/tmp/fastdds_udp_localhost.xml'
+    _settle(manager, clock, agent_running=True, motor_ids=[1], session_id=100)
+    starts = [c for c in fake.commands() if c[0] == 'systemd-run']
+    assert len(starts) == 1
+    assert manager.status()['dds_profile'] == '/tmp/fastdds_udp_localhost.xml'
+    # Subsequent reconciles must keep the same session without restarting
+    manager.reconcile('arm_a', agent_running=True, motor_ids=[1], session_id=100)
+    assert len([c for c in fake.commands() if c[0] == 'systemd-run']) == 1
+    assert manager.status()['state'] == 'running'
