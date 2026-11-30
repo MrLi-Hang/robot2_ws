@@ -11,7 +11,7 @@ import sys
 import tempfile
 from unittest import mock
 
-SCRIPT_PATH = Path(__file__).parents[3] / "micro_ros_agent" / "tools" / "fdcan_motor_sim.py"
+SCRIPT_PATH = Path(__file__).parents[3] / "ros2_ws" / "src" / "micro_ros_agent" / "tools" / "fdcan_motor_sim.py"
 SPEC = spec_from_file_location("fdcan_motor_sim", SCRIPT_PATH)
 assert SPEC is not None and SPEC.loader is not None
 MODULE = module_from_spec(SPEC)

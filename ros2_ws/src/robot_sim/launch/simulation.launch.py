@@ -872,15 +872,19 @@ def launch_simulation(context):
             else:
                 prefix = Path(get_package_prefix("robot_sim")).resolve()
                 candidates = [
-                    parent / "micro_ros_agent" / "tools" / "fdcan_motor_sim.py"
+                    parent / rel
                     for parent in (prefix, *prefix.parents)
+                    for rel in (
+                        Path("src") / "micro_ros_agent" / "tools" / "fdcan_motor_sim.py",
+                        Path("ros2_ws") / "src" / "micro_ros_agent" / "tools" / "fdcan_motor_sim.py",
+                    )
                 ]
                 sim_script = next(
                     (candidate for candidate in candidates if candidate.is_file()), None
                 )
                 if sim_script is None:
                     raise RuntimeError(
-                        "cannot locate micro_ros_agent/tools/fdcan_motor_sim.py; "
+                        "cannot locate ros2_ws/src/micro_ros_agent/tools/fdcan_motor_sim.py; "
                         "set firmware_sim_script:=<path>"
                     )
             if not sim_script.is_file():
@@ -1338,7 +1342,7 @@ def generate_launch_description() -> LaunchDescription:
                 default_value="",
                 description="FDCAN 模拟器的运行期控制通道（Unix socket 路径，"
                             "JSON 行协议）；留空 = 不开。web 上位机的仿真页经"
-                            "它做加/减电机与断连，见 micro_ros_agent/README.md",
+                            "它做加/减电机与断连",
             ),
             DeclareLaunchArgument(
                 "sim_args",

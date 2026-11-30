@@ -19,7 +19,7 @@ cmake --build .host-build --target test_reliable_publish
 ctest --test-dir .host-build -R '^test_reliable_publish$' --output-on-failure
 ```
 
-该测试链接真实 XRCE 库，检查历史槽不足、ACK 后恢复以及最大 Status/Info 载荷。消息容量校验位于 `micro_ros_agent/tools/test_agent_wire_contract.py`。
+该测试链接真实 XRCE 库，检查历史槽不足、ACK 后恢复以及最大 Status/Info 载荷。消息容量校验位于 `ros2_ws/src/micro_ros_agent/tools/test_agent_wire_contract.py`。
 
 ## 固件构建
 

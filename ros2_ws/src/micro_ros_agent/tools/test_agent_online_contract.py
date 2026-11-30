@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 FW = ROOT / "micro_ros_firmware"
 EXPECTED_TOPICS = {
     "/motor/command": ("subscription", "can_bridge_msgs", "MotorCommandArray"),

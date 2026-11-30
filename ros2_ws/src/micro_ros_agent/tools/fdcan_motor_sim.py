@@ -50,8 +50,7 @@ CANable2 的数据位率索引按 V 查询自动选择；
 peak_torque_nm），--mit-torque-limits 是 τ_ff 的量化满量程（拓扑逐台
 parameters 覆盖型号库默认值，必须与固件编码一致）。
 运行期控制（可选）：--control-socket <path> 开一条 Unix socket JSON 行协议，
-支持 status/add/remove/link（加电机、移除、断开/恢复），供 web 上位机仿真页使用；
-协议与语义见 micro_ros_agent/README.md。
+支持 status/add/remove/link（加电机、移除、断开/恢复），供 web 上位机仿真页使用。
 开场时序要求：先开本脚本（成为 ACK 节点），再复位控制板。Ctrl-C 收尾；SLCAN 关闭
 通道，SocketCAN 关闭 raw socket。
 """

@@ -42,7 +42,7 @@ def _value(slot):
 
 
 def wire_budget():
-    root = Path(__file__).resolve().parents[2]
+    root = Path(__file__).resolve().parents[4]
     library = root / 'micro_ros_firmware/.pio/libdeps/stm32h723vgt6/micro_ros_platformio'
     config = (library / 'libmicroros/include/uxr/client/config.h').read_text()
     mtu = int(re.search(r'#define\s+UXR_CONFIG_CUSTOM_TRANSPORT_MTU\s+(\d+)', config)[1])

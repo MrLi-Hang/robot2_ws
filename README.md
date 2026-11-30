@@ -9,7 +9,7 @@ ROS 2 Humble 机器人控制工程，包含 STM32/micro-ROS 固件、传动模�
 | 目录或包 | 用途 |
 | --- | --- |
 | `micro_ros_firmware` | STM32 固件、CAN 电机驱动、传感器和本地控制 |
-| `micro_ros_agent` | Agent、共享消息定义和协议级电机模拟器 |
+| `can_bridge_msgs` / `micro_ros_agent` | 共享消息定义、Agent 和协议级电机模拟器 |
 | `robot_description` | URDF、MJCF、传动配置、型号库和 CAD 来源 |
 | `robot_transmission` | 关节与执行器的位置、速度和力矩换算 |
 | `micro_ros_bridge` | MCU 协议编解码、会话和控制授权 |
@@ -31,10 +31,7 @@ npm run build
 cd ../../../..
 
 source /opt/ros/humble/setup.bash
-cd micro_ros_agent
-colcon build --packages-up-to can_bridge_msgs micro_ros_agent
-source install/setup.bash
-cd ../ros2_ws
+cd ros2_ws
 colcon build --packages-up-to robot_bringup
 source install/setup.bash
 

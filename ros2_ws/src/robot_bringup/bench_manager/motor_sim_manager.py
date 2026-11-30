@@ -4,7 +4,7 @@
 按需单独起停（不依赖仿真——只连板子即可验证固件发现/离线/重连）；HIL（firmware）
 + 物理总线启动仿真时由 StartSimulation 服务默认联动拉起、停止时联动收起（见
 hil_motor_backend_request 与 auto_started 标志）。电机表与增删断连命令经
-query_motor_sim 转发到控制通道（协议见 micro_ros_agent/README.md）。
+query_motor_sim 转发到控制通道（协议见 fdcan_motor_sim.py）。
 
 进程由 systemd user transient unit 承载；控制通道使用固定路径，不依赖管理器 PID。
 """

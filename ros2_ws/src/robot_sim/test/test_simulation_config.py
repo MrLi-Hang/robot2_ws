@@ -261,7 +261,7 @@ def test_motor_topology_carries_feedback_conversion_factors():
     """反馈电流/转速的换算系数必须逐台落到模拟器的 --joint-nm-per-amp / --gear。
 
     HIL 下这两个系数是「假电机实际出了多少力」与「反馈报多少 A / RPM」之间唯一的
-    联系（见 micro_ros_agent/README.md）。它们派生自型号库的
+    联系。它们派生自型号库的
     torque_constant_nm_per_amp × gear_ratio × gear_efficiency，任何一项改名或漏取
     都不会报错——只会让页面上的电流整体缩放，或者干脆恒为 0（模拟器查不到就报 0，
     不猜系数）。vaxor 那台尤其容易漏：效率只在它这一档非 1.0。

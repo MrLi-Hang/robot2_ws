@@ -92,9 +92,9 @@ def purge_host_ros_caches(build_folder: Path) -> list[Path]:
 
 def main() -> None:
     args = parse_args()
-    # 本工具位于 micro_ros_agent/tools/（与固件同仓库）；权威消息包与
+    # 本工具位于 ros2_ws/src/micro_ros_agent/tools/（与固件同仓库）；权威消息包与
     # PlatformIO 缓存都锚定在固件目录。
-    firmware_root = Path(__file__).resolve().parents[2] / "micro_ros_firmware"
+    firmware_root = Path(__file__).resolve().parents[4] / "micro_ros_firmware"
     platformio_root = (
         firmware_root
         / ".pio"
@@ -120,7 +120,7 @@ def main() -> None:
         os.environ["PATH"] = str(toolchain_bin) + os.pathsep + os.environ.get("PATH", "")
 
     resolved_package = package_link.resolve(strict=True)
-    expected_package = (firmware_root.parent / "micro_ros_agent" / "src" / "can_bridge_msgs").resolve()
+    expected_package = (firmware_root.parent / "ros2_ws" / "src" / "can_bridge_msgs").resolve()
     if resolved_package != expected_package:
         raise SystemExit(
             "extra_packages/can_bridge_msgs 未指向权威消息包：\n"

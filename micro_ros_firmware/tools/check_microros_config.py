@@ -34,7 +34,7 @@ SLOT_CONSEQUENCE = {
 
 REPAIR_GUIDANCE = (
     "修复（库不会自动重建，必须显式刷新）：\n"
-    "    ../micro_ros_agent/tools/refresh_microros_messages.py\n"
+    "    ../ros2_ws/src/micro_ros_agent/tools/refresh_microros_messages.py\n"
     "    pio run\n"
     "  该工具是**离线增量**刷新，不联网、不调用 clean_microros。\n"
     "  若必须走删目录重建（需网络可达 GitHub），方法见 AGENTS.md 的「高频踩坑」。"

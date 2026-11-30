@@ -11,7 +11,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[4]
 SPEC = importlib.util.spec_from_file_location(
-    "transmission_hil_sim", ROOT / "micro_ros_agent/tools/fdcan_motor_sim.py")
+    "transmission_hil_sim", ROOT / "ros2_ws/src/micro_ros_agent/tools/fdcan_motor_sim.py")
 SIM = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(SIM)
 
