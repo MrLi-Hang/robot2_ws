@@ -39,8 +39,7 @@ typedef struct {
   uint16_t motor_id;
   // 设备端原值存在性：位 = 1u << param_device_slot_t。有位的槽位
   // device_raw 就是设备里存的值（写核验或回读得来），上电比对照它。
-  uint8_t device_raw_present;
-  uint8_t reserved0;
+  uint16_t device_raw_present;
   float kp;
   float kd;
   float pos_min;
@@ -56,7 +55,9 @@ typedef struct {
   float mit_vel_limit_rad_s;
   float mit_torque_limit_nm;
   uint8_t profile_version; // 型号目录版本（预留，未实现）
-  uint8_t reserved[23];    // 后续项：零点 epoch / 跨零 / 运行时长 / MIT 实测标度
+  uint8_t reserved_pad[3];
+  uint32_t device_raw_ext[2]; // 槽 8=kp_max (0x2544), 槽 9=kd_max (0x2545)
+  uint8_t reserved[12];    // 后续项：零点 epoch / 跨零 / 运行时长 / MIT 实测标度
 } param_store_record_t;
 
 typedef struct {
@@ -94,7 +95,7 @@ bool param_store_blob_get_device_raw(const param_store_blob_t *blob,
     uint16_t motor_id, param_device_slot_t slot,
     uint32_t *raw);
 // 该电机记录里的设备端原值位图；无记录返回 0。
-uint8_t param_store_blob_device_raw_present(const param_store_blob_t *blob,
+uint16_t param_store_blob_device_raw_present(const param_store_blob_t *blob,
     uint16_t motor_id);
 
 // v1（32B 记录、无设备原值）迁移至当前版本；校验头与 CRC，原值存在位保持 0。

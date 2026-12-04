@@ -24,7 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--control-mode', choices=('bench', 'readonly'), default='bench')
     parser.add_argument('--robot-model', default='')
     parser.add_argument('--pin', default=None)
-    parser.add_argument('--lease-ttl', type=float, default=3.0)
+    parser.add_argument('--lease-ttl', type=float, default=10.0)
     parser.add_argument('--broadcast-hz', type=float, default=30.0)
     args, _unknown = parser.parse_known_args(argv)
 

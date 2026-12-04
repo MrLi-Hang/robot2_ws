@@ -1,0 +1,272 @@
+[0.000000] (-) TimerEvent: {}
+[0.000124] (robot_interfaces) JobQueued: {'identifier': 'robot_interfaces', 'dependencies': OrderedDict()}
+[0.000141] (robot_interfaces) JobStarted: {'identifier': 'robot_interfaces'}
+[0.007598] (robot_interfaces) JobProgress: {'identifier': 'robot_interfaces', 'progress': 'cmake'}
+[0.008282] (robot_interfaces) Command: {'cmd': ['/usr/bin/cmake', '/home/lh/work/robot_ws/src/robot_interfaces', '-DCMAKE_INSTALL_PREFIX=/home/lh/work/robot_ws/install/robot_interfaces'], 'cwd': '/home/lh/work/robot_ws/build/robot_interfaces', 'env': OrderedDict([('LESSOPEN', '| /usr/bin/lesspipe %s'), ('USER', 'lh'), ('SHLVL', '1'), ('LD_LIBRARY_PATH', '/opt/ros/humble/opt/rviz_ogre_vendor/lib:/opt/ros/humble/lib/x86_64-linux-gnu:/opt/ros/humble/lib'), ('WT_PROFILE_ID', '{a7b7321b-4485-5047-a845-865db879a4c5}'), ('HOME', '/home/lh'), ('OLDPWD', '/home/lh/work'), ('ROS_PYTHON_VERSION', '3'), ('DBUS_SESSION_BUS_ADDRESS', 'unix:path=/run/user/1000/bus'), ('WSL_DISTRO_NAME', 'Ubuntu-22.04'), ('WAYLAND_DISPLAY', 'wayland-0'), ('ROS_DISTRO', 'humble'), ('LOGNAME', 'lh'), ('NAME', 'share'), ('WSL_INTEROP', '/run/WSL/899_interop'), ('PULSE_SERVER', 'unix:/mnt/wslg/PulseServer'), ('_', '/usr/bin/colcon'), ('ROS_VERSION', '2'), ('TERM', 'xterm-256color'), ('ROS_LOCALHOST_ONLY', '0'), ('PATH', '/home/lh/.local/bin:/opt/ros/humble/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/usr/lib/wsl/lib:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0/:/mnt/c/WINDOWS/System32/OpenSSH/:/mnt/c/Program Files/NVIDIA Corporation/NVIDIA App/NvDLISR:/mnt/c/Program Files (x86)/NVIDIA Corporation/PhysX/Common:/mnt/c/Program Files/Git/cmd:/mnt/c/mingw64/bin:/mnt/c/Program Files/usbipd-win/:/mnt/c/Program Files/Tailscale/:/mnt/c/Users/LH/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/LH/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/LH/AppData/Local/Programs/Ollama:/mnt/c/Users/LH/AppData/Local/Python/bin:/snap/bin'), ('WT_SESSION', 'a8d887a6-655c-4518-83de-920e090e8fa9'), ('XDG_RUNTIME_DIR', '/run/user/1000'), ('DISPLAY', ':0'), ('LANG', 'C.UTF-8'), ('LS_COLORS', 'rs=0:di=01;34:ln=01;36:mh=00:pi=40;33:so=01;35:do=01;35:bd=40;33;01:cd=40;33;01:or=40;31;01:mi=00:su=37;41:sg=30;43:ca=30;41:tw=30;42:ow=34;42:st=37;44:ex=01;32:*.tar=01;31:*.tgz=01;31:*.arc=01;31:*.arj=01;31:*.taz=01;31:*.lha=01;31:*.lz4=01;31:*.lzh=01;31:*.lzma=01;31:*.tlz=01;31:*.txz=01;31:*.tzo=01;31:*.t7z=01;31:*.zip=01;31:*.z=01;31:*.dz=01;31:*.gz=01;31:*.lrz=01;31:*.lz=01;31:*.lzo=01;31:*.xz=01;31:*.zst=01;31:*.tzst=01;31:*.bz2=01;31:*.bz=01;31:*.tbz=01;31:*.tbz2=01;31:*.tz=01;31:*.deb=01;31:*.rpm=01;31:*.jar=01;31:*.war=01;31:*.ear=01;31:*.sar=01;31:*.rar=01;31:*.alz=01;31:*.ace=01;31:*.zoo=01;31:*.cpio=01;31:*.7z=01;31:*.rz=01;31:*.cab=01;31:*.wim=01;31:*.swm=01;31:*.dwm=01;31:*.esd=01;31:*.jpg=01;35:*.jpeg=01;35:*.mjpg=01;35:*.mjpeg=01;35:*.gif=01;35:*.bmp=01;35:*.pbm=01;35:*.pgm=01;35:*.ppm=01;35:*.tga=01;35:*.xbm=01;35:*.xpm=01;35:*.tif=01;35:*.tiff=01;35:*.png=01;35:*.svg=01;35:*.svgz=01;35:*.mng=01;35:*.pcx=01;35:*.mov=01;35:*.mpg=01;35:*.mpeg=01;35:*.m2v=01;35:*.mkv=01;35:*.webm=01;35:*.webp=01;35:*.ogm=01;35:*.mp4=01;35:*.m4v=01;35:*.mp4v=01;35:*.vob=01;35:*.qt=01;35:*.nuv=01;35:*.wmv=01;35:*.asf=01;35:*.rm=01;35:*.rmvb=01;35:*.flc=01;35:*.avi=01;35:*.fli=01;35:*.flv=01;35:*.gl=01;35:*.dl=01;35:*.xcf=01;35:*.xwd=01;35:*.yuv=01;35:*.cgm=01;35:*.emf=01;35:*.ogv=01;35:*.ogx=01;35:*.aac=00;36:*.au=00;36:*.flac=00;36:*.m4a=00;36:*.mid=00;36:*.midi=00;36:*.mka=00;36:*.mp3=00;36:*.mpc=00;36:*.ogg=00;36:*.ra=00;36:*.wav=00;36:*.oga=00;36:*.opus=00;36:*.spx=00;36:*.xspf=00;36:'), ('AMENT_PREFIX_PATH', '/opt/ros/humble'), ('SHELL', '/bin/bash'), ('LESSCLOSE', '/usr/bin/lesspipe %s %s'), ('PWD', '/home/lh/work/robot_ws/build/robot_interfaces'), ('XDG_DATA_DIRS', '/usr/local/share:/usr/share:/var/lib/snapd/desktop'), ('PYTHONPATH', '/opt/ros/humble/lib/python3.10/site-packages:/opt/ros/humble/local/lib/python3.10/dist-packages'), ('COLCON', '1'), ('WSL2_GUI_APPS_ENABLED', '1'), ('HOSTTYPE', 'x86_64'), ('WSLENV', 'WT_SESSION:WT_PROFILE_ID:'), ('CMAKE_PREFIX_PATH', '/opt/ros/humble')]), 'shell': False}
+[0.099332] (-) TimerEvent: {}
+[0.129508] (robot_interfaces) StdoutLine: {'line': b'-- The C compiler identification is GNU 11.4.0\n'}
+[0.200299] (-) TimerEvent: {}
+[0.286021] (robot_interfaces) StdoutLine: {'line': b'-- The CXX compiler identification is GNU 11.4.0\n'}
+[0.300554] (-) TimerEvent: {}
+[0.386327] (robot_interfaces) StdoutLine: {'line': b'-- Detecting C compiler ABI info\n'}
+[0.400823] (-) TimerEvent: {}
+[0.445921] (robot_interfaces) StdoutLine: {'line': b'-- Detecting C compiler ABI info - done\n'}
+[0.449556] (robot_interfaces) StdoutLine: {'line': b'-- Check for working C compiler: /usr/bin/cc - skipped\n'}
+[0.449957] (robot_interfaces) StdoutLine: {'line': b'-- Detecting C compile features\n'}
+[0.450514] (robot_interfaces) StdoutLine: {'line': b'-- Detecting C compile features - done\n'}
+[0.452645] (robot_interfaces) StdoutLine: {'line': b'-- Detecting CXX compiler ABI info\n'}
+[0.501596] (-) TimerEvent: {}
+[0.514277] (robot_interfaces) StdoutLine: {'line': b'-- Detecting CXX compiler ABI info - done\n'}
+[0.517946] (robot_interfaces) StdoutLine: {'line': b'-- Check for working CXX compiler: /usr/bin/c++ - skipped\n'}
+[0.518098] (robot_interfaces) StdoutLine: {'line': b'-- Detecting CXX compile features\n'}
+[0.518362] (robot_interfaces) StdoutLine: {'line': b'-- Detecting CXX compile features - done\n'}
+[0.527175] (robot_interfaces) StdoutLine: {'line': b'-- Found ament_cmake: 1.3.15 (/opt/ros/humble/share/ament_cmake/cmake)\n'}
+[0.602578] (-) TimerEvent: {}
+[0.610687] (robot_interfaces) StdoutLine: {'line': b'-- Found Python3: /usr/bin/python3 (found version "3.10.12") found components: Interpreter \n'}
+[0.670166] (robot_interfaces) StdoutLine: {'line': b'-- Found std_msgs: 4.9.2 (/opt/ros/humble/share/std_msgs/cmake)\n'}
+[0.703053] (-) TimerEvent: {}
+[0.738294] (robot_interfaces) StdoutLine: {'line': b'-- Found rosidl_generator_c: 3.1.10 (/opt/ros/humble/share/rosidl_generator_c/cmake)\n'}
+[0.742170] (robot_interfaces) StdoutLine: {'line': b'-- Found rosidl_adapter: 3.1.10 (/opt/ros/humble/share/rosidl_adapter/cmake)\n'}
+[0.749199] (robot_interfaces) StdoutLine: {'line': b'-- Found rosidl_generator_cpp: 3.1.10 (/opt/ros/humble/share/rosidl_generator_cpp/cmake)\n'}
+[0.760943] (robot_interfaces) StdoutLine: {'line': b'-- Using all available rosidl_typesupport_c: rosidl_typesupport_fastrtps_c;rosidl_typesupport_introspection_c\n'}
+[0.774377] (robot_interfaces) StdoutLine: {'line': b'-- Using all available rosidl_typesupport_cpp: rosidl_typesupport_fastrtps_cpp;rosidl_typesupport_introspection_cpp\n'}
+[0.794357] (robot_interfaces) StdoutLine: {'line': b'-- Found rosidl_default_generators: 1.2.1 (/opt/ros/humble/share/rosidl_default_generators/cmake)\n'}
+[0.803190] (-) TimerEvent: {}
+[0.904650] (-) TimerEvent: {}
+[0.944717] (robot_interfaces) StdoutLine: {'line': b'-- Found ament_cmake_ros: 0.10.1 (/opt/ros/humble/share/ament_cmake_ros/cmake)\n'}
+[1.005486] (-) TimerEvent: {}
+[1.106958] (-) TimerEvent: {}
+[1.131594] (robot_interfaces) StdoutLine: {'line': b'-- Using all available rosidl_typesupport_c: rosidl_typesupport_fastrtps_c;rosidl_typesupport_introspection_c\n'}
+[1.201449] (robot_interfaces) StdoutLine: {'line': b'-- Using all available rosidl_typesupport_cpp: rosidl_typesupport_fastrtps_cpp;rosidl_typesupport_introspection_cpp\n'}
+[1.207095] (-) TimerEvent: {}
+[1.245755] (robot_interfaces) StdoutLine: {'line': b'-- Found PythonInterp: /usr/bin/python3 (found suitable version "3.10.12", minimum required is "3.6") \n'}
+[1.246853] (robot_interfaces) StdoutLine: {'line': b'-- Found python_cmake_module: 0.10.0 (/opt/ros/humble/share/python_cmake_module/cmake)\n'}
+[1.307908] (-) TimerEvent: {}
+[1.361533] (robot_interfaces) StdoutLine: {'line': b'-- Found PythonLibs: /usr/lib/x86_64-linux-gnu/libpython3.10.so (found suitable version "3.10.12", minimum required is "3.5") \n'}
+[1.361694] (robot_interfaces) StdoutLine: {'line': b'-- Using PYTHON_EXECUTABLE: /usr/bin/python3\n'}
+[1.361731] (robot_interfaces) StdoutLine: {'line': b'-- Using PYTHON_INCLUDE_DIRS: /usr/include/python3.10\n'}
+[1.361756] (robot_interfaces) StdoutLine: {'line': b'-- Using PYTHON_LIBRARIES: /usr/lib/x86_64-linux-gnu/libpython3.10.so\n'}
+[1.372726] (robot_interfaces) StdoutLine: {'line': b'-- Found PythonExtra: .so  \n'}
+[1.408472] (-) TimerEvent: {}
+[1.449591] (robot_interfaces) StdoutLine: {'line': b'-- Configuring done\n'}
+[1.471730] (robot_interfaces) StdoutLine: {'line': b'-- Generating done\n'}
+[1.478033] (robot_interfaces) StdoutLine: {'line': b'-- Build files have been written to: /home/lh/work/robot_ws/build/robot_interfaces\n'}
+[1.481633] (robot_interfaces) CommandEnded: {'returncode': 0}
+[1.482003] (robot_interfaces) JobProgress: {'identifier': 'robot_interfaces', 'progress': 'build'}
+[1.482989] (robot_interfaces) Command: {'cmd': ['/usr/bin/cmake', '--build', '/home/lh/work/robot_ws/build/robot_interfaces', '--', '-j24', '-l24'], 'cwd': '/home/lh/work/robot_ws/build/robot_interfaces', 'env': OrderedDict([('LESSOPEN', '| /usr/bin/lesspipe %s'), ('USER', 'lh'), ('SHLVL', '1'), ('LD_LIBRARY_PATH', '/opt/ros/humble/opt/rviz_ogre_vendor/lib:/opt/ros/humble/lib/x86_64-linux-gnu:/opt/ros/humble/lib'), ('WT_PROFILE_ID', '{a7b7321b-4485-5047-a845-865db879a4c5}'), ('HOME', '/home/lh'), ('OLDPWD', '/home/lh/work'), ('ROS_PYTHON_VERSION', '3'), ('DBUS_SESSION_BUS_ADDRESS', 'unix:path=/run/user/1000/bus'), ('WSL_DISTRO_NAME', 'Ubuntu-22.04'), ('WAYLAND_DISPLAY', 'wayland-0'), ('ROS_DISTRO', 'humble'), ('LOGNAME', 'lh'), ('NAME', 'share'), ('WSL_INTEROP', '/run/WSL/899_interop'), ('PULSE_SERVER', 'unix:/mnt/wslg/PulseServer'), ('_', '/usr/bin/colcon'), ('ROS_VERSION', '2'), ('TERM', 'xterm-256color'), ('ROS_LOCALHOST_ONLY', '0'), ('PATH', '/home/lh/.local/bin:/opt/ros/humble/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/usr/lib/wsl/lib:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0/:/mnt/c/WINDOWS/System32/OpenSSH/:/mnt/c/Program Files/NVIDIA Corporation/NVIDIA App/NvDLISR:/mnt/c/Program Files (x86)/NVIDIA Corporation/PhysX/Common:/mnt/c/Program Files/Git/cmd:/mnt/c/mingw64/bin:/mnt/c/Program Files/usbipd-win/:/mnt/c/Program Files/Tailscale/:/mnt/c/Users/LH/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/LH/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/LH/AppData/Local/Programs/Ollama:/mnt/c/Users/LH/AppData/Local/Python/bin:/snap/bin'), ('WT_SESSION', 'a8d887a6-655c-4518-83de-920e090e8fa9'), ('XDG_RUNTIME_DIR', '/run/user/1000'), ('DISPLAY', ':0'), ('LANG', 'C.UTF-8'), ('LS_COLORS', 'rs=0:di=01;34:ln=01;36:mh=00:pi=40;33:so=01;35:do=01;35:bd=40;33;01:cd=40;33;01:or=40;31;01:mi=00:su=37;41:sg=30;43:ca=30;41:tw=30;42:ow=34;42:st=37;44:ex=01;32:*.tar=01;31:*.tgz=01;31:*.arc=01;31:*.arj=01;31:*.taz=01;31:*.lha=01;31:*.lz4=01;31:*.lzh=01;31:*.lzma=01;31:*.tlz=01;31:*.txz=01;31:*.tzo=01;31:*.t7z=01;31:*.zip=01;31:*.z=01;31:*.dz=01;31:*.gz=01;31:*.lrz=01;31:*.lz=01;31:*.lzo=01;31:*.xz=01;31:*.zst=01;31:*.tzst=01;31:*.bz2=01;31:*.bz=01;31:*.tbz=01;31:*.tbz2=01;31:*.tz=01;31:*.deb=01;31:*.rpm=01;31:*.jar=01;31:*.war=01;31:*.ear=01;31:*.sar=01;31:*.rar=01;31:*.alz=01;31:*.ace=01;31:*.zoo=01;31:*.cpio=01;31:*.7z=01;31:*.rz=01;31:*.cab=01;31:*.wim=01;31:*.swm=01;31:*.dwm=01;31:*.esd=01;31:*.jpg=01;35:*.jpeg=01;35:*.mjpg=01;35:*.mjpeg=01;35:*.gif=01;35:*.bmp=01;35:*.pbm=01;35:*.pgm=01;35:*.ppm=01;35:*.tga=01;35:*.xbm=01;35:*.xpm=01;35:*.tif=01;35:*.tiff=01;35:*.png=01;35:*.svg=01;35:*.svgz=01;35:*.mng=01;35:*.pcx=01;35:*.mov=01;35:*.mpg=01;35:*.mpeg=01;35:*.m2v=01;35:*.mkv=01;35:*.webm=01;35:*.webp=01;35:*.ogm=01;35:*.mp4=01;35:*.m4v=01;35:*.mp4v=01;35:*.vob=01;35:*.qt=01;35:*.nuv=01;35:*.wmv=01;35:*.asf=01;35:*.rm=01;35:*.rmvb=01;35:*.flc=01;35:*.avi=01;35:*.fli=01;35:*.flv=01;35:*.gl=01;35:*.dl=01;35:*.xcf=01;35:*.xwd=01;35:*.yuv=01;35:*.cgm=01;35:*.emf=01;35:*.ogv=01;35:*.ogx=01;35:*.aac=00;36:*.au=00;36:*.flac=00;36:*.m4a=00;36:*.mid=00;36:*.midi=00;36:*.mka=00;36:*.mp3=00;36:*.mpc=00;36:*.ogg=00;36:*.ra=00;36:*.wav=00;36:*.oga=00;36:*.opus=00;36:*.spx=00;36:*.xspf=00;36:'), ('AMENT_PREFIX_PATH', '/opt/ros/humble'), ('SHELL', '/bin/bash'), ('LESSCLOSE', '/usr/bin/lesspipe %s %s'), ('PWD', '/home/lh/work/robot_ws/build/robot_interfaces'), ('XDG_DATA_DIRS', '/usr/local/share:/usr/share:/var/lib/snapd/desktop'), ('PYTHONPATH', '/opt/ros/humble/lib/python3.10/site-packages:/opt/ros/humble/local/lib/python3.10/dist-packages'), ('COLCON', '1'), ('WSL2_GUI_APPS_ENABLED', '1'), ('HOSTTYPE', 'x86_64'), ('WSLENV', 'WT_SESSION:WT_PROFILE_ID:'), ('CMAKE_PREFIX_PATH', '/opt/ros/humble')]), 'shell': False}
+[1.504032] (robot_interfaces) StdoutLine: {'line': b'[  3%] \x1b[34m\x1b[1mGenerating C code for ROS interfaces\x1b[0m\n'}
+[1.508638] (-) TimerEvent: {}
+[1.509568] (robot_interfaces) StdoutLine: {'line': b'[  6%] \x1b[34m\x1b[1mGenerating Rust code for ROS interfaces\x1b[0m\n'}
+[1.510810] (robot_interfaces) StdoutLine: {'line': b'[  9%] \x1b[34m\x1b[1mGenerating C++ code for ROS interfaces\x1b[0m\n'}
+[1.513386] (robot_interfaces) StdoutLine: {'line': b'[  9%] Built target ament_cmake_python_copy_robot_interfaces\n'}
+[1.609875] (-) TimerEvent: {}
+[1.626506] (robot_interfaces) StdoutLine: {'line': b'running egg_info\n'}
+[1.626895] (robot_interfaces) StdoutLine: {'line': b'creating robot_interfaces.egg-info\n'}
+[1.627119] (robot_interfaces) StdoutLine: {'line': b'writing robot_interfaces.egg-info/PKG-INFO\n'}
+[1.627284] (robot_interfaces) StdoutLine: {'line': b'writing dependency_links to robot_interfaces.egg-info/dependency_links.txt\n'}
+[1.627416] (robot_interfaces) StdoutLine: {'line': b'writing top-level names to robot_interfaces.egg-info/top_level.txt\n'}
+[1.627547] (robot_interfaces) StdoutLine: {'line': b"writing manifest file 'robot_interfaces.egg-info/SOURCES.txt'\n"}
+[1.628981] (robot_interfaces) StdoutLine: {'line': b"reading manifest file 'robot_interfaces.egg-info/SOURCES.txt'\n"}
+[1.629245] (robot_interfaces) StdoutLine: {'line': b"writing manifest file 'robot_interfaces.egg-info/SOURCES.txt'\n"}
+[1.644415] (robot_interfaces) StdoutLine: {'line': b'[  9%] Built target ament_cmake_python_build_robot_interfaces_egg\n'}
+[1.665108] (robot_interfaces) StdoutLine: {'line': b'[  9%] Built target robot_interfaces__rs\n'}
+[1.678895] (robot_interfaces) StdoutLine: {'line': b'[ 12%] \x1b[32mBuilding C object CMakeFiles/robot_interfaces__rosidl_generator_c.dir/rosidl_generator_c/robot_interfaces/msg/detail/joint_mit_command__functions.c.o\x1b[0m\n'}
+[1.679256] (robot_interfaces) StdoutLine: {'line': b'[ 12%] Built target robot_interfaces__cpp\n'}
+[1.684196] (robot_interfaces) StdoutLine: {'line': b'[ 15%] \x1b[34m\x1b[1mGenerating C++ type support for eProsima Fast-RTPS\x1b[0m\n'}
+[1.684419] (robot_interfaces) StdoutLine: {'line': b'[ 21%] \x1b[34m\x1b[1mGenerating C++ introspection for ROS interfaces\x1b[0m\n'}
+[1.684486] (robot_interfaces) StdoutLine: {'line': b'[ 21%] \x1b[34m\x1b[1mGenerating C++ type support dispatch for ROS interfaces\x1b[0m\n'}
+[1.710074] (-) TimerEvent: {}
+[1.720795] (robot_interfaces) StdoutLine: {'line': b'[ 25%] \x1b[32m\x1b[1mLinking C shared library librobot_interfaces__rosidl_generator_c.so\x1b[0m\n'}
+[1.762493] (robot_interfaces) StdoutLine: {'line': b'[ 25%] Built target robot_interfaces__rosidl_generator_c\n'}
+[1.767293] (robot_interfaces) StdoutLine: {'line': b'[ 31%] \x1b[34m\x1b[1mGenerating C type support dispatch for ROS interfaces\x1b[0m\n'}
+[1.767412] (robot_interfaces) StdoutLine: {'line': b'[ 31%] \x1b[34m\x1b[1mGenerating C introspection for ROS interfaces\x1b[0m\n'}
+[1.767560] (robot_interfaces) StdoutLine: {'line': b'[ 34%] \x1b[34m\x1b[1mGenerating C type support for eProsima Fast-RTPS\x1b[0m\n'}
+[1.810232] (-) TimerEvent: {}
+[1.829029] (robot_interfaces) StdoutLine: {'line': b'[ 37%] \x1b[32mBuilding CXX object CMakeFiles/robot_interfaces__rosidl_typesupport_cpp.dir/rosidl_typesupport_cpp/robot_interfaces/msg/joint_mit_command__type_support.cpp.o\x1b[0m\n'}
+[1.836982] (robot_interfaces) StdoutLine: {'line': b'[ 40%] \x1b[32mBuilding CXX object CMakeFiles/robot_interfaces__rosidl_typesupport_introspection_cpp.dir/rosidl_typesupport_introspection_cpp/robot_interfaces/msg/detail/joint_mit_command__type_support.cpp.o\x1b[0m\n'}
+[1.840910] (robot_interfaces) StdoutLine: {'line': b'[ 43%] \x1b[32mBuilding CXX object CMakeFiles/robot_interfaces__rosidl_typesupport_fastrtps_cpp.dir/rosidl_typesupport_fastrtps_cpp/robot_interfaces/msg/detail/dds_fastrtps/joint_mit_command__type_support.cpp.o\x1b[0m\n'}
+[1.910478] (-) TimerEvent: {}
+[1.927417] (robot_interfaces) StdoutLine: {'line': b'[ 46%] \x1b[32mBuilding CXX object CMakeFiles/robot_interfaces__rosidl_typesupport_c.dir/rosidl_typesupport_c/robot_interfaces/msg/joint_mit_command__type_support.cpp.o\x1b[0m\n'}
+[1.934557] (robot_interfaces) StdoutLine: {'line': b'[ 50%] \x1b[32mBuilding CXX object CMakeFiles/robot_interfaces__rosidl_typesupport_fastrtps_c.dir/rosidl_typesupport_fastrtps_c/robot_interfaces/msg/detail/joint_mit_command__type_support_c.cpp.o\x1b[0m\n'}
+[1.939654] (robot_interfaces) StdoutLine: {'line': b'[ 53%] \x1b[32mBuilding C object CMakeFiles/robot_interfaces__rosidl_typesupport_introspection_c.dir/rosidl_typesupport_introspection_c/robot_interfaces/msg/detail/joint_mit_command__type_support.c.o\x1b[0m\n'}
+[1.943082] (robot_interfaces) StdoutLine: {'line': b'[ 56%] \x1b[32m\x1b[1mLinking CXX shared library librobot_interfaces__rosidl_typesupport_c.so\x1b[0m\n'}
+[1.965998] (robot_interfaces) StdoutLine: {'line': b'[ 59%] \x1b[32m\x1b[1mLinking C shared library librobot_interfaces__rosidl_typesupport_introspection_c.so\x1b[0m\n'}
+[1.980413] (robot_interfaces) StdoutLine: {'line': b'[ 62%] \x1b[32m\x1b[1mLinking CXX shared library librobot_interfaces__rosidl_typesupport_cpp.so\x1b[0m\n'}
+[1.995453] (robot_interfaces) StdoutLine: {'line': b'[ 62%] Built target robot_interfaces__rosidl_typesupport_c\n'}
+[2.004963] (robot_interfaces) StdoutLine: {'line': b'[ 62%] Built target robot_interfaces__rosidl_typesupport_introspection_c\n'}
+[2.010590] (-) TimerEvent: {}
+[2.024057] (robot_interfaces) StdoutLine: {'line': b'[ 62%] Built target robot_interfaces__rosidl_typesupport_cpp\n'}
+[2.083430] (robot_interfaces) StdoutLine: {'line': b'[ 65%] \x1b[32m\x1b[1mLinking CXX shared library librobot_interfaces__rosidl_typesupport_introspection_cpp.so\x1b[0m\n'}
+[2.095500] (robot_interfaces) StdoutLine: {'line': b'[ 68%] \x1b[32m\x1b[1mLinking CXX shared library librobot_interfaces__rosidl_typesupport_fastrtps_cpp.so\x1b[0m\n'}
+[2.104238] (robot_interfaces) StdoutLine: {'line': b'[ 71%] \x1b[32m\x1b[1mLinking CXX shared library librobot_interfaces__rosidl_typesupport_fastrtps_c.so\x1b[0m\n'}
+[2.110679] (-) TimerEvent: {}
+[2.150392] (robot_interfaces) StdoutLine: {'line': b'[ 71%] Built target robot_interfaces__rosidl_typesupport_introspection_cpp\n'}
+[2.151988] (robot_interfaces) StdoutLine: {'line': b'[ 71%] Built target robot_interfaces__rosidl_typesupport_fastrtps_cpp\n'}
+[2.160502] (robot_interfaces) StdoutLine: {'line': b'[ 71%] Built target robot_interfaces__rosidl_typesupport_fastrtps_c\n'}
+[2.169668] (robot_interfaces) StdoutLine: {'line': b'[ 71%] Built target robot_interfaces\n'}
+[2.178352] (robot_interfaces) StdoutLine: {'line': b'[ 75%] \x1b[34m\x1b[1mGenerating Python code for ROS interfaces\x1b[0m\n'}
+[2.210784] (-) TimerEvent: {}
+[2.311751] (-) TimerEvent: {}
+[2.389247] (robot_interfaces) StdoutLine: {'line': b'[ 75%] Built target robot_interfaces__py\n'}
+[2.398405] (robot_interfaces) StdoutLine: {'line': b'[ 78%] \x1b[32mBuilding C object CMakeFiles/robot_interfaces__rosidl_generator_py.dir/rosidl_generator_py/robot_interfaces/msg/_joint_mit_command_s.c.o\x1b[0m\n'}
+[2.412028] (-) TimerEvent: {}
+[2.485316] (robot_interfaces) StdoutLine: {'line': b'[ 81%] \x1b[32m\x1b[1mLinking C shared library rosidl_generator_py/robot_interfaces/librobot_interfaces__rosidl_generator_py.so\x1b[0m\n'}
+[2.512459] (-) TimerEvent: {}
+[2.528388] (robot_interfaces) StdoutLine: {'line': b'[ 81%] Built target robot_interfaces__rosidl_generator_py\n'}
+[2.537697] (robot_interfaces) StdoutLine: {'line': b'[ 84%] \x1b[32mBuilding C object CMakeFiles/robot_interfaces__rosidl_typesupport_fastrtps_c__pyext.dir/rosidl_generator_py/robot_interfaces/_robot_interfaces_s.ep.rosidl_typesupport_fastrtps_c.c.o\x1b[0m\n'}
+[2.537814] (robot_interfaces) StdoutLine: {'line': b'[ 90%] \x1b[32mBuilding C object CMakeFiles/robot_interfaces__rosidl_typesupport_introspection_c__pyext.dir/rosidl_generator_py/robot_interfaces/_robot_interfaces_s.ep.rosidl_typesupport_introspection_c.c.o\x1b[0m\n'}
+[2.537844] (robot_interfaces) StdoutLine: {'line': b'[ 87%] \x1b[32mBuilding C object CMakeFiles/robot_interfaces__rosidl_typesupport_c__pyext.dir/rosidl_generator_py/robot_interfaces/_robot_interfaces_s.ep.rosidl_typesupport_c.c.o\x1b[0m\n'}
+[2.582231] (robot_interfaces) StdoutLine: {'line': b'[100%] \x1b[32m\x1b[1mLinking C shared library rosidl_generator_py/robot_interfaces/robot_interfaces_s__rosidl_typesupport_c.cpython-310-x86_64-linux-gnu.so\x1b[0m\n'}
+[2.582382] (robot_interfaces) StdoutLine: {'line': b'[100%] \x1b[32m\x1b[1mLinking C shared library rosidl_generator_py/robot_interfaces/robot_interfaces_s__rosidl_typesupport_fastrtps_c.cpython-310-x86_64-linux-gnu.so\x1b[0m\n'}
+[2.582413] (robot_interfaces) StdoutLine: {'line': b'[100%] \x1b[32m\x1b[1mLinking C shared library rosidl_generator_py/robot_interfaces/robot_interfaces_s__rosidl_typesupport_introspection_c.cpython-310-x86_64-linux-gnu.so\x1b[0m\n'}
+[2.612609] (-) TimerEvent: {}
+[2.612841] (robot_interfaces) StdoutLine: {'line': b'[100%] Built target robot_interfaces__rosidl_typesupport_introspection_c__pyext\n'}
+[2.612927] (robot_interfaces) StdoutLine: {'line': b'[100%] Built target robot_interfaces__rosidl_typesupport_c__pyext\n'}
+[2.612954] (robot_interfaces) StdoutLine: {'line': b'[100%] Built target robot_interfaces__rosidl_typesupport_fastrtps_c__pyext\n'}
+[2.618028] (robot_interfaces) CommandEnded: {'returncode': 0}
+[2.618736] (robot_interfaces) JobProgress: {'identifier': 'robot_interfaces', 'progress': 'install'}
+[2.622216] (robot_interfaces) Command: {'cmd': ['/usr/bin/cmake', '--install', '/home/lh/work/robot_ws/build/robot_interfaces'], 'cwd': '/home/lh/work/robot_ws/build/robot_interfaces', 'env': OrderedDict([('LESSOPEN', '| /usr/bin/lesspipe %s'), ('USER', 'lh'), ('SHLVL', '1'), ('LD_LIBRARY_PATH', '/opt/ros/humble/opt/rviz_ogre_vendor/lib:/opt/ros/humble/lib/x86_64-linux-gnu:/opt/ros/humble/lib'), ('WT_PROFILE_ID', '{a7b7321b-4485-5047-a845-865db879a4c5}'), ('HOME', '/home/lh'), ('OLDPWD', '/home/lh/work'), ('ROS_PYTHON_VERSION', '3'), ('DBUS_SESSION_BUS_ADDRESS', 'unix:path=/run/user/1000/bus'), ('WSL_DISTRO_NAME', 'Ubuntu-22.04'), ('WAYLAND_DISPLAY', 'wayland-0'), ('ROS_DISTRO', 'humble'), ('LOGNAME', 'lh'), ('NAME', 'share'), ('WSL_INTEROP', '/run/WSL/899_interop'), ('PULSE_SERVER', 'unix:/mnt/wslg/PulseServer'), ('_', '/usr/bin/colcon'), ('ROS_VERSION', '2'), ('TERM', 'xterm-256color'), ('ROS_LOCALHOST_ONLY', '0'), ('PATH', '/home/lh/.local/bin:/opt/ros/humble/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/usr/lib/wsl/lib:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0/:/mnt/c/WINDOWS/System32/OpenSSH/:/mnt/c/Program Files/NVIDIA Corporation/NVIDIA App/NvDLISR:/mnt/c/Program Files (x86)/NVIDIA Corporation/PhysX/Common:/mnt/c/Program Files/Git/cmd:/mnt/c/mingw64/bin:/mnt/c/Program Files/usbipd-win/:/mnt/c/Program Files/Tailscale/:/mnt/c/Users/LH/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/LH/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/LH/AppData/Local/Programs/Ollama:/mnt/c/Users/LH/AppData/Local/Python/bin:/snap/bin'), ('WT_SESSION', 'a8d887a6-655c-4518-83de-920e090e8fa9'), ('XDG_RUNTIME_DIR', '/run/user/1000'), ('DISPLAY', ':0'), ('LANG', 'C.UTF-8'), ('LS_COLORS', 'rs=0:di=01;34:ln=01;36:mh=00:pi=40;33:so=01;35:do=01;35:bd=40;33;01:cd=40;33;01:or=40;31;01:mi=00:su=37;41:sg=30;43:ca=30;41:tw=30;42:ow=34;42:st=37;44:ex=01;32:*.tar=01;31:*.tgz=01;31:*.arc=01;31:*.arj=01;31:*.taz=01;31:*.lha=01;31:*.lz4=01;31:*.lzh=01;31:*.lzma=01;31:*.tlz=01;31:*.txz=01;31:*.tzo=01;31:*.t7z=01;31:*.zip=01;31:*.z=01;31:*.dz=01;31:*.gz=01;31:*.lrz=01;31:*.lz=01;31:*.lzo=01;31:*.xz=01;31:*.zst=01;31:*.tzst=01;31:*.bz2=01;31:*.bz=01;31:*.tbz=01;31:*.tbz2=01;31:*.tz=01;31:*.deb=01;31:*.rpm=01;31:*.jar=01;31:*.war=01;31:*.ear=01;31:*.sar=01;31:*.rar=01;31:*.alz=01;31:*.ace=01;31:*.zoo=01;31:*.cpio=01;31:*.7z=01;31:*.rz=01;31:*.cab=01;31:*.wim=01;31:*.swm=01;31:*.dwm=01;31:*.esd=01;31:*.jpg=01;35:*.jpeg=01;35:*.mjpg=01;35:*.mjpeg=01;35:*.gif=01;35:*.bmp=01;35:*.pbm=01;35:*.pgm=01;35:*.ppm=01;35:*.tga=01;35:*.xbm=01;35:*.xpm=01;35:*.tif=01;35:*.tiff=01;35:*.png=01;35:*.svg=01;35:*.svgz=01;35:*.mng=01;35:*.pcx=01;35:*.mov=01;35:*.mpg=01;35:*.mpeg=01;35:*.m2v=01;35:*.mkv=01;35:*.webm=01;35:*.webp=01;35:*.ogm=01;35:*.mp4=01;35:*.m4v=01;35:*.mp4v=01;35:*.vob=01;35:*.qt=01;35:*.nuv=01;35:*.wmv=01;35:*.asf=01;35:*.rm=01;35:*.rmvb=01;35:*.flc=01;35:*.avi=01;35:*.fli=01;35:*.flv=01;35:*.gl=01;35:*.dl=01;35:*.xcf=01;35:*.xwd=01;35:*.yuv=01;35:*.cgm=01;35:*.emf=01;35:*.ogv=01;35:*.ogx=01;35:*.aac=00;36:*.au=00;36:*.flac=00;36:*.m4a=00;36:*.mid=00;36:*.midi=00;36:*.mka=00;36:*.mp3=00;36:*.mpc=00;36:*.ogg=00;36:*.ra=00;36:*.wav=00;36:*.oga=00;36:*.opus=00;36:*.spx=00;36:*.xspf=00;36:'), ('AMENT_PREFIX_PATH', '/opt/ros/humble'), ('SHELL', '/bin/bash'), ('LESSCLOSE', '/usr/bin/lesspipe %s %s'), ('PWD', '/home/lh/work/robot_ws/build/robot_interfaces'), ('XDG_DATA_DIRS', '/usr/local/share:/usr/share:/var/lib/snapd/desktop'), ('PYTHONPATH', '/opt/ros/humble/lib/python3.10/site-packages:/opt/ros/humble/local/lib/python3.10/dist-packages'), ('COLCON', '1'), ('WSL2_GUI_APPS_ENABLED', '1'), ('HOSTTYPE', 'x86_64'), ('WSLENV', 'WT_SESSION:WT_PROFILE_ID:'), ('CMAKE_PREFIX_PATH', '/opt/ros/humble')]), 'shell': False}
+[2.625964] (robot_interfaces) StdoutLine: {'line': b'-- Install configuration: ""\n'}
+[2.626439] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/ament_index/resource_index/rosidl_interfaces/robot_interfaces\n'}
+[2.626533] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces\n'}
+[2.626729] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg\n'}
+[2.626837] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/detail\n'}
+[2.626953] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/detail/joint_mit_command__type_support.h\n'}
+[2.627040] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/detail/joint_mit_command__functions.c\n'}
+[2.627286] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/detail/joint_mit_command__struct.h\n'}
+[2.627326] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/detail/joint_mit_command__functions.h\n'}
+[2.627354] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/joint_mit_command.h\n'}
+[2.627472] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/rosidl_generator_c__visibility_control.h\n'}
+[2.627653] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/environment/library_path.sh\n'}
+[2.627812] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/environment/library_path.dsv\n'}
+[2.627954] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/lib/librobot_interfaces__rosidl_generator_c.so\n'}
+[2.628028] (robot_interfaces) StdoutLine: {'line': b'-- Set runtime path of "/home/lh/work/robot_ws/install/robot_interfaces/lib/librobot_interfaces__rosidl_generator_c.so" to ""\n'}
+[2.628167] (robot_interfaces) StdoutLine: {'line': b'-- Up-to-date: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces\n'}
+[2.628201] (robot_interfaces) StdoutLine: {'line': b'-- Up-to-date: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg\n'}
+[2.628224] (robot_interfaces) StdoutLine: {'line': b'-- Up-to-date: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/detail\n'}
+[2.628245] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/detail/joint_mit_command__rosidl_typesupport_fastrtps_c.h\n'}
+[2.628269] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/rosidl_typesupport_fastrtps_c__visibility_control.h\n'}
+[2.628327] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/lib/librobot_interfaces__rosidl_typesupport_fastrtps_c.so\n'}
+[2.628467] (robot_interfaces) StdoutLine: {'line': b'-- Set runtime path of "/home/lh/work/robot_ws/install/robot_interfaces/lib/librobot_interfaces__rosidl_typesupport_fastrtps_c.so" to ""\n'}
+[2.628547] (robot_interfaces) StdoutLine: {'line': b'-- Up-to-date: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces\n'}
+[2.628618] (robot_interfaces) StdoutLine: {'line': b'-- Up-to-date: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg\n'}
+[2.628690] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/joint_mit_command.hpp\n'}
+[2.628761] (robot_interfaces) StdoutLine: {'line': b'-- Up-to-date: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/detail\n'}
+[2.628832] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/detail/joint_mit_command__struct.hpp\n'}
+[2.628964] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/detail/joint_mit_command__builder.hpp\n'}
+[2.629123] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/detail/joint_mit_command__type_support.hpp\n'}
+[2.629150] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/detail/joint_mit_command__traits.hpp\n'}
+[2.629319] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/rosidl_generator_cpp__visibility_control.hpp\n'}
+[2.629397] (robot_interfaces) StdoutLine: {'line': b'-- Up-to-date: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces\n'}
+[2.629470] (robot_interfaces) StdoutLine: {'line': b'-- Up-to-date: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg\n'}
+[2.629543] (robot_interfaces) StdoutLine: {'line': b'-- Up-to-date: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/detail\n'}
+[2.629616] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/detail/dds_fastrtps\n'}
+[2.629688] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/detail/joint_mit_command__rosidl_typesupport_fastrtps_cpp.hpp\n'}
+[2.629796] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/rosidl_typesupport_fastrtps_cpp__visibility_control.h\n'}
+[2.629869] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/lib/librobot_interfaces__rosidl_typesupport_fastrtps_cpp.so\n'}
+[2.629941] (robot_interfaces) StdoutLine: {'line': b'-- Set runtime path of "/home/lh/work/robot_ws/install/robot_interfaces/lib/librobot_interfaces__rosidl_typesupport_fastrtps_cpp.so" to ""\n'}
+[2.630013] (robot_interfaces) StdoutLine: {'line': b'-- Up-to-date: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces\n'}
+[2.630085] (robot_interfaces) StdoutLine: {'line': b'-- Up-to-date: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg\n'}
+[2.630157] (robot_interfaces) StdoutLine: {'line': b'-- Up-to-date: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/detail\n'}
+[2.630230] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/detail/joint_mit_command__type_support.c\n'}
+[2.630325] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/detail/joint_mit_command__rosidl_typesupport_introspection_c.h\n'}
+[2.630442] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/rosidl_typesupport_introspection_c__visibility_control.h\n'}
+[2.630472] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/lib/librobot_interfaces__rosidl_typesupport_introspection_c.so\n'}
+[2.630494] (robot_interfaces) StdoutLine: {'line': b'-- Set runtime path of "/home/lh/work/robot_ws/install/robot_interfaces/lib/librobot_interfaces__rosidl_typesupport_introspection_c.so" to ""\n'}
+[2.630516] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/lib/librobot_interfaces__rosidl_typesupport_c.so\n'}
+[2.630537] (robot_interfaces) StdoutLine: {'line': b'-- Set runtime path of "/home/lh/work/robot_ws/install/robot_interfaces/lib/librobot_interfaces__rosidl_typesupport_c.so" to ""\n'}
+[2.630559] (robot_interfaces) StdoutLine: {'line': b'-- Up-to-date: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces\n'}
+[2.630579] (robot_interfaces) StdoutLine: {'line': b'-- Up-to-date: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg\n'}
+[2.630599] (robot_interfaces) StdoutLine: {'line': b'-- Up-to-date: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/detail\n'}
+[2.630618] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/detail/joint_mit_command__rosidl_typesupport_introspection_cpp.hpp\n'}
+[2.630639] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/include/robot_interfaces/robot_interfaces/msg/detail/joint_mit_command__type_support.cpp\n'}
+[2.630659] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/lib/librobot_interfaces__rosidl_typesupport_introspection_cpp.so\n'}
+[2.630678] (robot_interfaces) StdoutLine: {'line': b'-- Set runtime path of "/home/lh/work/robot_ws/install/robot_interfaces/lib/librobot_interfaces__rosidl_typesupport_introspection_cpp.so" to ""\n'}
+[2.630698] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/lib/librobot_interfaces__rosidl_typesupport_cpp.so\n'}
+[2.630720] (robot_interfaces) StdoutLine: {'line': b'-- Set runtime path of "/home/lh/work/robot_ws/install/robot_interfaces/lib/librobot_interfaces__rosidl_typesupport_cpp.so" to ""\n'}
+[2.630739] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/environment/pythonpath.sh\n'}
+[2.630797] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/environment/pythonpath.dsv\n'}
+[2.630870] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces-0.0.0-py3.10.egg-info\n'}
+[2.630980] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces-0.0.0-py3.10.egg-info/dependency_links.txt\n'}
+[2.631158] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces-0.0.0-py3.10.egg-info/top_level.txt\n'}
+[2.631214] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces-0.0.0-py3.10.egg-info/PKG-INFO\n'}
+[2.631290] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces-0.0.0-py3.10.egg-info/SOURCES.txt\n'}
+[2.631363] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces\n'}
+[2.631435] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/_robot_interfaces_s.ep.rosidl_typesupport_introspection_c.c\n'}
+[2.631532] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/_robot_interfaces_s.ep.rosidl_typesupport_fastrtps_c.c\n'}
+[2.631606] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/robot_interfaces_s__rosidl_typesupport_fastrtps_c.cpython-310-x86_64-linux-gnu.so\n'}
+[2.631678] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/msg\n'}
+[2.631751] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/msg/_joint_mit_command.py\n'}
+[2.631821] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/msg/__init__.py\n'}
+[2.631891] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/msg/_joint_mit_command_s.c\n'}
+[2.632006] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/robot_interfaces_s__rosidl_typesupport_c.cpython-310-x86_64-linux-gnu.so\n'}
+[2.632055] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/_robot_interfaces_s.ep.rosidl_typesupport_c.c\n'}
+[2.632080] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/librobot_interfaces__rosidl_generator_py.so\n'}
+[2.632101] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/__init__.py\n'}
+[2.632125] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/robot_interfaces_s__rosidl_typesupport_introspection_c.cpython-310-x86_64-linux-gnu.so\n'}
+[2.649455] (robot_interfaces) StdoutLine: {'line': b"Listing '/home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces'...\n"}
+[2.649518] (robot_interfaces) StdoutLine: {'line': b"Compiling '/home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/__init__.py'...\n"}
+[2.649544] (robot_interfaces) StdoutLine: {'line': b"Listing '/home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/msg'...\n"}
+[2.649567] (robot_interfaces) StdoutLine: {'line': b"Compiling '/home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/msg/__init__.py'...\n"}
+[2.649587] (robot_interfaces) StdoutLine: {'line': b"Compiling '/home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/msg/_joint_mit_command.py'...\n"}
+[2.651563] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/robot_interfaces_s__rosidl_typesupport_fastrtps_c.cpython-310-x86_64-linux-gnu.so\n'}
+[2.651685] (robot_interfaces) StdoutLine: {'line': b'-- Set runtime path of "/home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/robot_interfaces_s__rosidl_typesupport_fastrtps_c.cpython-310-x86_64-linux-gnu.so" to ""\n'}
+[2.651763] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/robot_interfaces_s__rosidl_typesupport_introspection_c.cpython-310-x86_64-linux-gnu.so\n'}
+[2.651875] (robot_interfaces) StdoutLine: {'line': b'-- Set runtime path of "/home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/robot_interfaces_s__rosidl_typesupport_introspection_c.cpython-310-x86_64-linux-gnu.so" to ""\n'}
+[2.651956] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/robot_interfaces_s__rosidl_typesupport_c.cpython-310-x86_64-linux-gnu.so\n'}
+[2.652066] (robot_interfaces) StdoutLine: {'line': b'-- Set runtime path of "/home/lh/work/robot_ws/install/robot_interfaces/local/lib/python3.10/dist-packages/robot_interfaces/robot_interfaces_s__rosidl_typesupport_c.cpython-310-x86_64-linux-gnu.so" to ""\n'}
+[2.652157] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/lib/librobot_interfaces__rosidl_generator_py.so\n'}
+[2.652282] (robot_interfaces) StdoutLine: {'line': b'-- Set runtime path of "/home/lh/work/robot_ws/install/robot_interfaces/lib/librobot_interfaces__rosidl_generator_py.so" to ""\n'}
+[2.652423] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/rust\n'}
+[2.652457] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/rust/build.rs\n'}
+[2.652485] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/rust/src\n'}
+[2.652542] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/rust/src/lib.rs\n'}
+[2.652672] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/rust/src/msg.rs\n'}
+[2.652706] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/rust/src/msg\n'}
+[2.652766] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/rust/src/msg/rmw.rs\n'}
+[2.652828] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/rust/Cargo.toml\n'}
+[2.652877] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/msg/JointMITCommand.idl\n'}
+[2.652939] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/msg/JointMITCommand.msg\n'}
+[2.653056] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/ament_index/resource_index/package_run_dependencies/robot_interfaces\n'}
+[2.653391] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/ament_index/resource_index/parent_prefix_path/robot_interfaces\n'}
+[2.653477] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/environment/ament_prefix_path.sh\n'}
+[2.653596] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/environment/ament_prefix_path.dsv\n'}
+[2.653645] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/environment/path.sh\n'}
+[2.653775] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/environment/path.dsv\n'}
+[2.653868] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/local_setup.bash\n'}
+[2.653942] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/local_setup.sh\n'}
+[2.654065] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/local_setup.zsh\n'}
+[2.654119] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/local_setup.dsv\n'}
+[2.654151] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/package.dsv\n'}
+[2.654175] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/ament_index/resource_index/packages/robot_interfaces\n'}
+[2.654280] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/export_robot_interfaces__rosidl_generator_cExport.cmake\n'}
+[2.654400] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/export_robot_interfaces__rosidl_generator_cExport-noconfig.cmake\n'}
+[2.654461] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/export_robot_interfaces__rosidl_typesupport_fastrtps_cExport.cmake\n'}
+[2.654494] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/export_robot_interfaces__rosidl_typesupport_fastrtps_cExport-noconfig.cmake\n'}
+[2.654618] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/export_robot_interfaces__rosidl_generator_cppExport.cmake\n'}
+[2.654699] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/export_robot_interfaces__rosidl_typesupport_fastrtps_cppExport.cmake\n'}
+[2.654820] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/export_robot_interfaces__rosidl_typesupport_fastrtps_cppExport-noconfig.cmake\n'}
+[2.654861] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/robot_interfaces__rosidl_typesupport_introspection_cExport.cmake\n'}
+[2.654934] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/robot_interfaces__rosidl_typesupport_introspection_cExport-noconfig.cmake\n'}
+[2.655007] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/robot_interfaces__rosidl_typesupport_cExport.cmake\n'}
+[2.655137] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/robot_interfaces__rosidl_typesupport_cExport-noconfig.cmake\n'}
+[2.655171] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/robot_interfaces__rosidl_typesupport_introspection_cppExport.cmake\n'}
+[2.655193] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/robot_interfaces__rosidl_typesupport_introspection_cppExport-noconfig.cmake\n'}
+[2.655248] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/robot_interfaces__rosidl_typesupport_cppExport.cmake\n'}
+[2.655311] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/robot_interfaces__rosidl_typesupport_cppExport-noconfig.cmake\n'}
+[2.655383] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/export_robot_interfaces__rosidl_generator_pyExport.cmake\n'}
+[2.655509] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/export_robot_interfaces__rosidl_generator_pyExport-noconfig.cmake\n'}
+[2.655542] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/rosidl_cmake-extras.cmake\n'}
+[2.655601] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/ament_cmake_export_dependencies-extras.cmake\n'}
+[2.655675] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/ament_cmake_export_include_directories-extras.cmake\n'}
+[2.655747] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/ament_cmake_export_libraries-extras.cmake\n'}
+[2.655881] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/ament_cmake_export_targets-extras.cmake\n'}
+[2.655913] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/rosidl_cmake_export_typesupport_targets-extras.cmake\n'}
+[2.655936] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/rosidl_cmake_export_typesupport_libraries-extras.cmake\n'}
+[2.655957] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/rosidl_cmake_aggregate_target-extras.cmake\n'}
+[2.655978] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/robot_interfacesConfig.cmake\n'}
+[2.655999] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/cmake/robot_interfacesConfig-version.cmake\n'}
+[2.656020] (robot_interfaces) StdoutLine: {'line': b'-- Installing: /home/lh/work/robot_ws/install/robot_interfaces/share/robot_interfaces/package.xml\n'}
+[2.656998] (robot_interfaces) CommandEnded: {'returncode': 0}
+[2.670899] (robot_interfaces) JobEnded: {'identifier': 'robot_interfaces', 'rc': 0}
+[2.671495] (-) EventReactorShutdown: {}

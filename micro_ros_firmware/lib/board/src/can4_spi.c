@@ -4,6 +4,9 @@
 #include <string.h>
 
 static SPI_HandleTypeDef spi3;
+static ADC_HandleTypeDef adc1_vbat;
+static bool spi3_initialized = false;
+static bool adc1_vbat_ready = false;
 enum { TRANSFER_TIMEOUT_US = 100 };
 
 // DMA1 不能访问 DTCM，调用方的栈也可能在可缓存内存。D2 暂存区由 MPU 设为非缓存。
@@ -83,6 +86,7 @@ bool can4_spi_init(void) {
   TIM23->ARR = TRANSFER_TIMEOUT_US - 1U;
   TIM23->EGR = TIM_EGR_UG;
   TIM23->SR = 0U;
+  spi3_initialized = true;
   return true;
 }
 
@@ -246,17 +250,26 @@ void can4_spi_power_set(bool on) {
   __HAL_RCC_GPIOE_CLK_ENABLE();
   GPIO_InitTypeDef pin = {0};
   if (!on) {
-    TIM23->CR1 = TIM_CR1_OPM;
-    TIM23->DIER = 0U;
-    TIM23->SR = 0U;
-    SPI3->IER = 0U;
-    CLEAR_BIT(SPI3->CR1, SPI_CR1_SPE);
-    CLEAR_BIT(SPI3->CFG1, SPI_CFG1_RXDMAEN | SPI_CFG1_TXDMAEN);
-    (void)stop_streams();
-    SPI3->IFCR = SPI_CLEAR;
-    dma_state = IDLE;
+    if (spi3_initialized) {
+      TIM23->CR1 = TIM_CR1_OPM;
+      TIM23->DIER = 0U;
+      TIM23->SR = 0U;
+      SPI3->IER = 0U;
+      CLEAR_BIT(SPI3->CR1, SPI_CR1_SPE);
+      CLEAR_BIT(SPI3->CFG1, SPI_CFG1_RXDMAEN | SPI_CFG1_TXDMAEN);
+      (void)stop_streams();
+      SPI3->IFCR = SPI_CLEAR;
+      dma_state = IDLE;
+      spi3_initialized = false;
+    }
 
     HAL_GPIO_WritePin(GPIOC, GPIO_PIN_15, GPIO_PIN_RESET);
+    pin.Pin = GPIO_PIN_15;
+    pin.Mode = GPIO_MODE_OUTPUT_PP;
+    pin.Pull = GPIO_NOPULL;
+    pin.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOC, &pin);
+
     // 断电期间拉低输出并断开上拉，防止经 H1 引脚 ESD 二极管反向寄生供电导致芯片无法彻底复位。
     HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_RESET);
     HAL_GPIO_WritePin(GPIOC, GPIO_PIN_10 | GPIO_PIN_12, GPIO_PIN_RESET);
@@ -289,7 +302,66 @@ void can4_spi_power_set(bool on) {
     HAL_GPIO_Init(GPIOE, &pin);
 
     HAL_GPIO_WritePin(GPIOC, GPIO_PIN_15, GPIO_PIN_SET);
+    pin.Pin = GPIO_PIN_15;
+    pin.Mode = GPIO_MODE_OUTPUT_PP;
+    pin.Pull = GPIO_NOPULL;
+    pin.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOC, &pin);
   }
+}
+
+uint32_t can4_ext_power_mv(void) {
+  if (!adc1_vbat_ready) {
+    __HAL_RCC_GPIOC_CLK_ENABLE();
+    __HAL_RCC_ADC12_CLK_ENABLE();
+
+    GPIO_InitTypeDef pin = {0};
+    pin.Pin = GPIO_PIN_4;  // ADC1_INP4 (VCC_IN 经 R86=100k / R87=10k 分压)
+    pin.Mode = GPIO_MODE_ANALOG;
+    pin.Pull = GPIO_NOPULL;
+    HAL_GPIO_Init(GPIOC, &pin);
+
+    adc1_vbat.Instance = ADC1;
+    adc1_vbat.Init.ClockPrescaler = ADC_CLOCK_SYNC_PCLK_DIV4;
+    adc1_vbat.Init.Resolution = ADC_RESOLUTION_12B;
+    adc1_vbat.Init.ScanConvMode = ADC_SCAN_DISABLE;
+    adc1_vbat.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
+    adc1_vbat.Init.LowPowerAutoWait = DISABLE;
+    adc1_vbat.Init.ContinuousConvMode = DISABLE;
+    adc1_vbat.Init.NbrOfConversion = 1U;
+    adc1_vbat.Init.DiscontinuousConvMode = DISABLE;
+    adc1_vbat.Init.ExternalTrigConv = ADC_SOFTWARE_START;
+    adc1_vbat.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_NONE;
+    adc1_vbat.Init.ConversionDataManagement = ADC_CONVERSIONDATA_DR;
+    adc1_vbat.Init.Overrun = ADC_OVR_DATA_OVERWRITTEN;
+    adc1_vbat.Init.LeftBitShift = ADC_LEFTBITSHIFT_NONE;
+    adc1_vbat.Init.OversamplingMode = DISABLE;
+    if (HAL_ADC_Init(&adc1_vbat) != HAL_OK) return 0U;
+    if (HAL_ADCEx_Calibration_Start(&adc1_vbat, ADC_CALIB_OFFSET, ADC_SINGLE_ENDED) != HAL_OK) {
+      return 0U;
+    }
+
+    ADC_ChannelConfTypeDef ch = {0};
+    ch.Channel = ADC_CHANNEL_4;
+    ch.Rank = ADC_REGULAR_RANK_1;
+    ch.SamplingTime = ADC_SAMPLETIME_64CYCLES_5;
+    ch.SingleDiff = ADC_SINGLE_ENDED;
+    ch.OffsetNumber = ADC_OFFSET_NONE;
+    ch.Offset = 0U;
+    if (HAL_ADC_ConfigChannel(&adc1_vbat, &ch) != HAL_OK) return 0U;
+
+    adc1_vbat_ready = true;
+  }
+
+  if (HAL_ADC_Start(&adc1_vbat) != HAL_OK) return 0U;
+  if (HAL_ADC_PollForConversion(&adc1_vbat, 1U) != HAL_OK) {
+    (void)HAL_ADC_Stop(&adc1_vbat);
+    return 0U;
+  }
+  const uint32_t raw = HAL_ADC_GetValue(&adc1_vbat);
+  (void)HAL_ADC_Stop(&adc1_vbat);
+  // VREF = 3.3 V，R86=100k / R87=10k（1:11 分压），12-bit 满量程 4095。
+  return (raw * 3300U * 11U) / 4095U;
 }
 
 void can4_init_delay_ms(uint32_t ms) {

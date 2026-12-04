@@ -1,0 +1,591 @@
+Start testing: Dec 04 15:37 CST
+----------------------------------------------------------
+1/35 Testing: test_mcp2518fd
+1/35 Test: test_mcp2518fd
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_mcp2518fd"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_mcp2518fd" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_mcp2518fd" end time: Dec 04 15:37 CST
+"test_mcp2518fd" time elapsed: 00:00:00
+----------------------------------------------------------
+
+2/35 Testing: test_agent_protocol
+2/35 Test: test_agent_protocol
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_agent_protocol"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_agent_protocol" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_agent_protocol" end time: Dec 04 15:37 CST
+"test_agent_protocol" time elapsed: 00:00:00
+----------------------------------------------------------
+
+3/35 Testing: test_agent_liveness
+3/35 Test: test_agent_liveness
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_agent_liveness"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_agent_liveness" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_agent_liveness" end time: Dec 04 15:37 CST
+"test_agent_liveness" time elapsed: 00:00:00
+----------------------------------------------------------
+
+4/35 Testing: test_motor_protocol
+4/35 Test: test_motor_protocol
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_motor_protocol"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_motor_protocol" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_motor_protocol" end time: Dec 04 15:37 CST
+"test_motor_protocol" time elapsed: 00:00:00
+----------------------------------------------------------
+
+5/35 Testing: test_control_lease
+5/35 Test: test_control_lease
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_control_lease"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_control_lease" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+control lease guards and expiry revocation passed
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_control_lease" end time: Dec 04 15:37 CST
+"test_control_lease" time elapsed: 00:00:00
+----------------------------------------------------------
+
+6/35 Testing: test_motor_protocol_adapter
+6/35 Test: test_motor_protocol_adapter
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_motor_protocol_adapter"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_motor_protocol_adapter" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+test_motor_protocol_adapter: all passed
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_motor_protocol_adapter" end time: Dec 04 15:37 CST
+"test_motor_protocol_adapter" time elapsed: 00:00:00
+----------------------------------------------------------
+
+7/35 Testing: test_protocol_family_isolation
+7/35 Test: test_protocol_family_isolation
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_protocol_family_isolation"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_protocol_family_isolation" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+[A1] 全 ID × DLC 扫描：两两认领集不相交
+  cerb  认领 254 格，id 范围 0x301..0x5FF
+  vaxor 认领 120 格，id 范围 0x705..0x7F2
+  空带 0x600..0x704（261 格宽），隔离有余量
+[A2] 族间真帧拒绝
+  四类跨族真帧全部被对方拒绝
+[A3] 边界值
+  边界 12 例全部符合预期，且 matcher/valid_node 两层分工已固化
+[A4] DLC 维度
+  DLC 维度 16 档全部符合预期
+[A5] 扩展帧
+  扩展帧两族均拒绝
+[A6] 节点号范围
+  节点范围 vaxor 1..60 / cerb 1..127，重叠 1..60 已固化
+[B] 绑定协议门禁
+  绑定协议门禁成立；vaxor 1 型 / cerb 2 型
+test_protocol_family_isolation: 全部通过
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_protocol_family_isolation" end time: Dec 04 15:37 CST
+"test_protocol_family_isolation" time elapsed: 00:00:00
+----------------------------------------------------------
+
+8/35 Testing: test_motor_control
+8/35 Test: test_motor_control
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_motor_control"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_motor_control" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+test_motor_control: all passed
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_motor_control" end time: Dec 04 15:37 CST
+"test_motor_control" time elapsed: 00:00:00
+----------------------------------------------------------
+
+9/35 Testing: test_control_mailbox
+9/35 Test: test_control_mailbox
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_control_mailbox"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_control_mailbox" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_control_mailbox" end time: Dec 04 15:37 CST
+"test_control_mailbox" time elapsed: 00:00:00
+----------------------------------------------------------
+
+10/35 Testing: test_config_kind_contract
+10/35 Test: test_config_kind_contract
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_config_kind_contract"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_config_kind_contract" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_config_kind_contract" end time: Dec 04 15:37 CST
+"test_config_kind_contract" time elapsed: 00:00:00
+----------------------------------------------------------
+
+11/35 Testing: test_policy_mailbox
+11/35 Test: test_policy_mailbox
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_policy_mailbox"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_policy_mailbox" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_policy_mailbox" end time: Dec 04 15:37 CST
+"test_policy_mailbox" time elapsed: 00:00:00
+----------------------------------------------------------
+
+12/35 Testing: test_can_rx_ring
+12/35 Test: test_can_rx_ring
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_can_rx_ring"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_can_rx_ring" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+test_can_rx_ring: all passed
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_can_rx_ring" end time: Dec 04 15:37 CST
+"test_can_rx_ring" time elapsed: 00:00:00
+----------------------------------------------------------
+
+13/35 Testing: test_can_tx_scheduler
+13/35 Test: test_can_tx_scheduler
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_can_tx_scheduler"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_can_tx_scheduler" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+test_can_tx_scheduler: all passed
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_can_tx_scheduler" end time: Dec 04 15:37 CST
+"test_can_tx_scheduler" time elapsed: 00:00:00
+----------------------------------------------------------
+
+14/35 Testing: test_motor_tx_router
+14/35 Test: test_motor_tx_router
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_motor_tx_router"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_motor_tx_router" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+test_motor_tx_router: all passed
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_motor_tx_router" end time: Dec 04 15:37 CST
+"test_motor_tx_router" time elapsed: 00:00:00
+----------------------------------------------------------
+
+15/35 Testing: test_stop_tx
+15/35 Test: test_stop_tx
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_stop_tx"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_stop_tx" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+test_stop_tx: all passed
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_stop_tx" end time: Dec 04 15:37 CST
+"test_stop_tx" time elapsed: 00:00:00
+----------------------------------------------------------
+
+16/35 Testing: test_37_axis_schedule
+16/35 Test: test_37_axis_schedule
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_37_axis_schedule"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_37_axis_schedule" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+37 fictional axes / 3 buses: 200 outputs per axis at 5 ms, feedback decoded
+37 fictional axes / 4 buses: 200 outputs per axis at 5 ms, feedback decoded
+0..10 ms receive delay: original 30ms deadline preserved, timeout soft-stops
+receive=10ms: 120/1000 phase cases have deadline gaps, maximum 3 ms; no timeout widened
+receive=1ms: 0/100 phase cases have deadline gaps, maximum 0 ms; no timeout widened
+<end of output>
+Test time =   0.66 sec
+----------------------------------------------------------
+Test Passed.
+"test_37_axis_schedule" end time: Dec 04 15:37 CST
+"test_37_axis_schedule" time elapsed: 00:00:00
+----------------------------------------------------------
+
+17/35 Testing: test_clock_health
+17/35 Test: test_clock_health
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_clock_health"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_clock_health" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_clock_health" end time: Dec 04 15:37 CST
+"test_clock_health" time elapsed: 00:00:00
+----------------------------------------------------------
+
+18/35 Testing: test_imu_snapshot
+18/35 Test: test_imu_snapshot
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_imu_snapshot"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_imu_snapshot" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_imu_snapshot" end time: Dec 04 15:37 CST
+"test_imu_snapshot" time elapsed: 00:00:00
+----------------------------------------------------------
+
+19/35 Testing: test_imu_units
+19/35 Test: test_imu_units
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_imu_units"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_imu_units" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_imu_units" end time: Dec 04 15:37 CST
+"test_imu_units" time elapsed: 00:00:00
+----------------------------------------------------------
+
+20/35 Testing: test_bmi088_transport_status
+20/35 Test: test_bmi088_transport_status
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_bmi088_transport_status"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_bmi088_transport_status" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_bmi088_transport_status" end time: Dec 04 15:37 CST
+"test_bmi088_transport_status" time elapsed: 00:00:00
+----------------------------------------------------------
+
+21/35 Testing: test_bmi088_register_config
+21/35 Test: test_bmi088_register_config
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_bmi088_register_config"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_bmi088_register_config" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_bmi088_register_config" end time: Dec 04 15:37 CST
+"test_bmi088_register_config" time elapsed: 00:00:00
+----------------------------------------------------------
+
+22/35 Testing: test_led_status
+22/35 Test: test_led_status
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_led_status"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_led_status" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_led_status" end time: Dec 04 15:37 CST
+"test_led_status" time elapsed: 00:00:00
+----------------------------------------------------------
+
+23/35 Testing: test_heater_pid
+23/35 Test: test_heater_pid
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_heater_pid"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_heater_pid" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_heater_pid" end time: Dec 04 15:37 CST
+"test_heater_pid" time elapsed: 00:00:00
+----------------------------------------------------------
+
+24/35 Testing: test_session_sync
+24/35 Test: test_session_sync
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_session_sync"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_session_sync" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_session_sync" end time: Dec 04 15:37 CST
+"test_session_sync" time elapsed: 00:00:00
+----------------------------------------------------------
+
+25/35 Testing: test_reliable_schedule
+25/35 Test: test_reliable_schedule
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_reliable_schedule"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_reliable_schedule" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_reliable_schedule" end time: Dec 04 15:37 CST
+"test_reliable_schedule" time elapsed: 00:00:00
+----------------------------------------------------------
+
+26/35 Testing: test_motor_bridge_schedule
+26/35 Test: test_motor_bridge_schedule
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_motor_bridge_schedule"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_motor_bridge_schedule" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_motor_bridge_schedule" end time: Dec 04 15:37 CST
+"test_motor_bridge_schedule" time elapsed: 00:00:00
+----------------------------------------------------------
+
+27/35 Testing: isolate_ros_environment
+27/35 Test: isolate_ros_environment
+Command: "/usr/bin/python3.10" "/home/ly/robot2-dev/micro_ros_firmware/test/host/test_isolate_ros_environment.py"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"isolate_ros_environment" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+.....
+----------------------------------------------------------------------
+Ran 5 tests in 0.003s
+
+OK
+<end of output>
+Test time =   0.07 sec
+----------------------------------------------------------
+Test Passed.
+"isolate_ros_environment" end time: Dec 04 15:37 CST
+"isolate_ros_environment" time elapsed: 00:00:00
+----------------------------------------------------------
+
+28/35 Testing: fdcan_motor_sim
+28/35 Test: fdcan_motor_sim
+Command: "/usr/bin/python3.10" "/home/ly/robot2-dev/micro_ros_firmware/test/host/test_fdcan_motor_sim.py"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"fdcan_motor_sim" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+[sim] ⚠ CERB 位置 越界 72800.0，已夹取到 int16 端点（后续同类不再重复打印）——真实电机到量程端也会这样，但若常态出现说明关节确实跑出了 ±180° 量程
+[sim] ⚠ CERB 转速 越界 964478955136.9，已夹取到 int16 端点（后续同类不再重复打印）——真实电机到量程端也会这样，但若常态出现说明关节确实跑出了 ±180° 量程
+[sim] ⚠ CERB Iq 越界 -6429214350.0，已夹取到 int16 端点（后续同类不再重复打印）——真实电机到量程端也会这样，但若常态出现说明关节确实跑出了 ±180° 量程
+[sim] ⚠ CERB 温度 越界 10000000.0，已夹取到 int16 端点（后续同类不再重复打印）——真实电机到量程端也会这样，但若常态出现说明关节确实跑出了 ±180° 量程
+[sim] SocketCAN send on can0 failed (errno=105: [Errno 105] No buffer space available); check interface state and CAN-FD configuration
+[sim] ⚠ SocketCAN can0 持续收到 SYNC 但发送无进展（连续失败 11 次，2.0s），重置接口恢复（第 1 次）…
+[sim] SocketCAN send on can0 failed (errno=105: [Errno 105] No buffer space available); check interface state and CAN-FD configuration
+[sim] 控制通道就绪: /tmp/tmph1ghw5by/sim.sock
+[sim] 控制通道就绪: /tmp/tmph1ghw5by/taken.sock
+[test_fdcan_motor_sim] OK
+[sim] 警告：3s 未收到 SYNC，请确认板子已复位且接线正确
+[sim] 体检 SYNC=0.0Hz 窗口=0.00/s (SYNC驱动 0/0) 错峰跨度=0.0ms tx_dropped=1 queue=ctrl0/fb0 SYNC最大间隔=0ms
+[sim] SocketCAN can0 已重开，等待新 SYNC
+[sim] 体检 SYNC=8.4Hz 窗口=0.00/s (SYNC驱动 0/0) 错峰跨度=0.0ms tx_dropped=22 queue=ctrl0/fb0 SYNC最大间隔=0ms
+[test_fdcan_motor_sim] OK
+<end of output>
+Test time =   0.23 sec
+----------------------------------------------------------
+Test Passed.
+"fdcan_motor_sim" end time: Dec 04 15:37 CST
+"fdcan_motor_sim" time elapsed: 00:00:00
+----------------------------------------------------------
+
+29/35 Testing: verify_microros_repo_lock
+29/35 Test: verify_microros_repo_lock
+Command: "/usr/bin/python3.10" "/home/ly/robot2-dev/micro_ros_firmware/test/host/test_verify_microros_repo_lock.py"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"verify_microros_repo_lock" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+.....
+----------------------------------------------------------------------
+Ran 5 tests in 0.586s
+
+OK
+micro-ROS 内源仓库与提交锁不一致：
+  - micro-CDR.sha: lock=30e35da181eb165cf7cbee872e795244bfcbfe83 缓存=8541230871db51873399555cdf675b40bad58a8f
+干净重建将消费上游分支最新提交；确认变更后可用 --write 更新锁文件。
+以下锁内仓库不在缓存中，无法刷新：ament_cmake
+已刷新 /tmp/tmpe1uz3kf9/microros_repos.lock，共 2 个仓库
+全部 2 个内源仓库与 microros_repos.lock 一致
+<end of output>
+Test time =   0.67 sec
+----------------------------------------------------------
+Test Passed.
+"verify_microros_repo_lock" end time: Dec 04 15:37 CST
+"verify_microros_repo_lock" time elapsed: 00:00:00
+----------------------------------------------------------
+
+30/35 Testing: test_config_transaction
+30/35 Test: test_config_transaction
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_config_transaction"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_config_transaction" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+config_transaction: all assertions passed; coordinator=8064 bytes
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_config_transaction" end time: Dec 04 15:37 CST
+"test_config_transaction" time elapsed: 00:00:00
+----------------------------------------------------------
+
+31/35 Testing: test_serial_write_budget
+31/35 Test: test_serial_write_budget
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_serial_write_budget"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_serial_write_budget" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+test_serial_write_budget: ok
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_serial_write_budget" end time: Dec 04 15:37 CST
+"test_serial_write_budget" time elapsed: 00:00:00
+----------------------------------------------------------
+
+32/35 Testing: test_param_store
+32/35 Test: test_param_store
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_param_store"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_param_store" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+test_param_store: all passed
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_param_store" end time: Dec 04 15:37 CST
+"test_param_store" time elapsed: 00:00:00
+----------------------------------------------------------
+
+33/35 Testing: test_storage_boot_projection
+33/35 Test: test_storage_boot_projection
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_storage_boot_projection"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_storage_boot_projection" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_storage_boot_projection" end time: Dec 04 15:37 CST
+"test_storage_boot_projection" time elapsed: 00:00:00
+----------------------------------------------------------
+
+34/35 Testing: test_storage_boot_loader
+34/35 Test: test_storage_boot_loader
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_storage_boot_loader"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_storage_boot_loader" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_storage_boot_loader" end time: Dec 04 15:37 CST
+"test_storage_boot_loader" time elapsed: 00:00:00
+----------------------------------------------------------
+
+35/35 Testing: test_uxr_heartbeat
+35/35 Test: test_uxr_heartbeat
+Command: "/home/ly/robot2-dev/micro_ros_firmware/build-host-tests/test_uxr_heartbeat"
+Directory: /home/ly/robot2-dev/micro_ros_firmware/build-host-tests
+"test_uxr_heartbeat" start time: Dec 04 15:37 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_uxr_heartbeat" end time: Dec 04 15:37 CST
+"test_uxr_heartbeat" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Dec 04 15:37 CST

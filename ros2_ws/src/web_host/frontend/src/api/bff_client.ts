@@ -72,6 +72,8 @@ export class BffClient {
   private backoffMs = 1000;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private heartbeatWorker: Worker | null = null;
+  private heartbeatWorkerUrl: string | null = null;
   private desiredChannels = new Set<string>(["lease:state"]);
   private activeChannels = new Set<string>();
   private callbacks: BffSocketCallbacks = {};
@@ -276,6 +278,7 @@ export class BffClient {
         return post("/api/motor/config", {
           request: request?.request || {},
           timeout_ms: Number(request?.timeout_ms ?? timeoutMs),
+          model: typeof request?.model === "string" ? request.model : "",
         });
       case "/bench/options":
         return (await this.requestJson<ServiceCallResponse>("/api/bench/options", {}, timeoutMs)).result;
@@ -308,11 +311,13 @@ export class BffClient {
         return post("/api/bench/gravity/gain", { gain: Number(request?.effort_gain ?? request?.gain ?? 1) });
       case "/bench_manager/set_parameters_atomically":
       case "/workbench_control/set_parameters_atomically":
-      case "/firmware_topic_bridge/set_parameters_atomically": {
-        const node = `/${serviceName.split("/")[1]}` as
+      case "/firmware_topic_bridge/set_parameters_atomically":
+      case "/host_control/gravity_controller/set_parameters_atomically": {
+        const node = serviceName.replace(/\/set_parameters_atomically$/, "") as
           | "/bench_manager"
           | "/workbench_control"
-          | "/firmware_topic_bridge";
+          | "/firmware_topic_bridge"
+          | "/host_control/gravity_controller";
         return post("/api/control/parameters", {
           node,
           parameters: request?.parameters || [],
@@ -495,16 +500,43 @@ export class BffClient {
 
   private startHeartbeat(): void {
     this.stopHeartbeat();
-    this.heartbeatTimer = setInterval(() => {
+    const sendBeat = () => {
       this.sendRaw({
         op: "heartbeat",
         client_ts_ms: Date.now(),
         token: this.token,
       });
-    }, 1000);
+    };
+    if (
+      typeof Worker !== "undefined"
+      && typeof Blob !== "undefined"
+      && typeof URL !== "undefined"
+      && typeof URL.createObjectURL === "function"
+    ) {
+      try {
+        const blob = new Blob(["setInterval(() => postMessage(0), 1000);"], {
+          type: "application/javascript",
+        });
+        this.heartbeatWorkerUrl = URL.createObjectURL(blob);
+        this.heartbeatWorker = new Worker(this.heartbeatWorkerUrl);
+        this.heartbeatWorker.onmessage = sendBeat;
+        return;
+      } catch {
+        this.stopHeartbeat();
+      }
+    }
+    this.heartbeatTimer = setInterval(sendBeat, 1000);
   }
 
   private stopHeartbeat(): void {
+    if (this.heartbeatWorker) {
+      this.heartbeatWorker.terminate();
+      this.heartbeatWorker = null;
+    }
+    if (this.heartbeatWorkerUrl) {
+      URL.revokeObjectURL(this.heartbeatWorkerUrl);
+      this.heartbeatWorkerUrl = null;
+    }
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;

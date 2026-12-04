@@ -4,10 +4,10 @@ import { $ } from '../core/format';
 import { createJointRow, STALE_MS } from './jointRow';
 import { buildJointTarget, jointControlError } from '../core/joint_control';
 import { jointLimitsParameter } from '../core/joint_limits';
-import { pub, ensurePublisher, isConnected, getConnectionGeneration, callService, submitPolicy } from '../core/ros';
-import { jointPolicyTargets, isUnprotected } from '../core/control_policy';
-import { describeMotorState, policyRequestState, policyControlError, applyPolicySubmission } from '../core/motor_state';
-import { stopAll } from '../core/playback';
+import { releaseHold } from '../core/gravity_control';
+import { describeMotorEnable } from '../core/motor_enable';
+import { pub, ensurePublisher, isConnected, getConnectionGeneration, callService } from '../core/ros';
+import { policyControlError } from '../core/motor_state';
 import type { MountedPanel } from '../contracts';
 
 export { STALE_MS };
@@ -22,8 +22,7 @@ export function mount(root: HTMLElement, _ctx: any): MountedPanel {
   let pending = false;
   let disposed = false;
 
-  const toggle = root.querySelector<HTMLInputElement>('#jointControlEnabled')!;
-  const disableButton = root.querySelector<HTMLButtonElement>('#jointControlDisable')!;
+  const toggle = root.querySelector<HTMLInputElement>('#jointSliderUnlock')!;
   const unitButton = root.querySelector<HTMLButtonElement>('#btnJointUnit');
   const filterInput = root.querySelector<HTMLInputElement>('#jointFilter');
   let unitMode: 'rad' | 'deg' = localStorage.getItem('robot2.jointUnit') === 'deg' ? 'deg' : 'rad';
@@ -49,9 +48,8 @@ export function mount(root: HTMLElement, _ctx: any): MountedPanel {
   filterInput?.addEventListener('input', applyFilter);
   const toggleLabel = toggle.closest('label')!;
   const result = root.querySelector<HTMLElement>('#jointControlResult')!;
-  let pendingPolicy: { enabled: boolean; ticket: any; ids: number[]; deadline: number; model: string; connection: number } | null = null;
-  let policyResult = '';
-  let submittingPolicy = false;
+  let slidersUnlocked = false;
+  let sliderContext = '';
   result.textContent = '';
 
   const simulationSelected = () => {
@@ -81,39 +79,20 @@ export function mount(root: HTMLElement, _ctx: any): MountedPanel {
     && Date.now() - store.transmissionStatus.last >= 0
     && Date.now() - store.transmissionStatus.last < 2500;
 
-  toggle.disabled = true;
-  toggleLabel.title = '使能当前模型的在线电机，允许部分传动组；使用模型默认增益，状态以 MCU 确认为准';
+  toggle.checked = false;
+  toggleLabel.title = '仅解锁关节滑块发送目标，不影响电机上电；关闭时自动释放滑块跟随保持';
   toggleLabel.addEventListener('click', event => event.stopPropagation());
 
-  const requestPolicy = async (enabled: boolean) => {
-    if (simulationSelected() || submittingPolicy || pendingPolicy || disposed) return;
-    const model = MODEL, connection = getConnectionGeneration();
-    try {
-      const targets = jointPolicyTargets(store, MODEL, enabled);
-      if (!enabled) {
-        for (const entry of entries) entry.cancel();
-        if (!stopAll()) throw new Error('停止请求未发送');
+  toggle.onchange = () => {
+    slidersUnlocked = toggle.checked;
+    if (!slidersUnlocked) {
+      for (const entry of entries) entry.cancel();
+      if (!simulationSelected() && store.commandStatus.data?.mode === 'follow') {
+        releaseHold();
       }
-      const unprotected = enabled ? targets.filter(target => isUnprotected(target.motor_id)) : [];
-      if (unprotected.length && !window.confirm(`m${unprotected.map(target => target.motor_id).join('、m')} 的设备限位保护已关闭，确认使能？`)) {
-        render(new Set([DIRTY.STATUS])); return;
-      }
-      for (const target of unprotected) target.confirm_unprotected = true;
-      submittingPolicy = true;
-      render(new Set([DIRTY.STATUS]));
-      const ticket = await submitPolicy(targets);
-      if (disposed || model !== MODEL || connection !== getConnectionGeneration()) throw new Error('连接或模型已变化，使能请求失效');
-      applyPolicySubmission(store, targets, ticket);
-      pendingPolicy = { enabled, ticket, ids: targets.map(target => target.motor_id), deadline: Date.now() + 3000, model, connection };
-      policyResult = '请求已发送，等待 MCU 确认';
-      markDirty(DIRTY.POLICY, DIRTY.STATUS);
-    } catch (error: any) { policyResult = String(error.message || error); }
-    finally { submittingPolicy = false; }
-    if (disposed) return;
+    }
     render(new Set([DIRTY.STATUS]));
   };
-  toggle.onchange = () => void requestPolicy(toggle.checked);
-  disableButton.onclick = event => { event.stopPropagation(); void requestPolicy(false); };
 
   const applyParameters = async (parameters: any[], expected: Record<string, { lower: number; upper: number }>) => {
     if (!bridgeReady() || pending) throw new Error('主机未就绪或正在更新关节控制设置');
@@ -161,6 +140,7 @@ export function mount(root: HTMLElement, _ctx: any): MountedPanel {
       if (Date.now() - (store.jointStates.byName[name]?.at || 0) > 500) return '等待仿真关节反馈';
       return Date.now() - advertised < 300 ? '关节控制入口准备中' : '';
     }
+    if (!slidersUnlocked) return '请先勾选「解锁滑块」';
     return policyControlError(store, store.modelTransmissions.groups
       .filter((group: any) => group.joints.includes(name)).flatMap((group: any) => group.motors.map((motor: any) => motor.id)))
       || (pending ? '正在更新关节控制设置' : '') || jointControlError(store, MODEL, name)
@@ -190,44 +170,28 @@ export function mount(root: HTMLElement, _ctx: any): MountedPanel {
       ensurePublisher('simJointTarget');
       generation = getConnectionGeneration(); advertised = Date.now();
     }
-    let controlled: number[] = [], controlError = '';
-    try { controlled = jointPolicyTargets(store, MODEL, false).map(target => target.motor_id); }
-    catch (error: any) { controlError = String(error.message || error); }
-    const allEnabled = controlled.length > 0 && controlled.every(id => describeMotorState(store, id).policyEnabled === true);
-    const anyEnabled = controlled.some(id => describeMotorState(store, id).policyEnabled === true);
-    if (pendingPolicy) {
-      const request = pendingPolicy;
-      const outcome = policyRequestState(store, request.ticket, request.ids, request.enabled);
-      if (request.model !== MODEL || request.connection !== getConnectionGeneration() || !store.conn.connected) {
-        policyResult = '连接或模型已变化，请重新确认'; pendingPolicy = null;
-      } else if (outcome.error) { policyResult = outcome.error; pendingPolicy = null; }
-      else if (outcome.confirmed) { policyControlError(store, request.ids); policyResult = `MCU 已确认${request.enabled ? '使能' : '失能'}`; pendingPolicy = null; }
-      else if (Date.now() > request.deadline) { policyResult = 'MCU 尚未确认请求，请检查设备状态'; pendingPolicy = null; }
+    const currentContext = `${getConnectionGeneration()}:${MODEL}`;
+    if (currentContext !== sliderContext) {
+      sliderContext = currentContext;
+      slidersUnlocked = false;
     }
-    if (!pendingPolicy && !submittingPolicy &&
-        (policyResult === 'MCU 已确认使能' || policyResult === 'MCU 已确认失能' ||
-         policyResult === 'MCU 已确认部分使能')) {
-      policyResult = !controlled.length ? '' : !anyEnabled ? 'MCU 已确认失能'
-        : allEnabled ? 'MCU 已确认使能' : 'MCU 已确认部分使能';
-    }
-    let enableError = '';
-    try { jointPolicyTargets(store, MODEL, true); }
-    catch (error: any) { enableError = String(error.message || error); }
+    const motorView = describeMotorEnable(store, MODEL);
     const simSelected = simulationSelected(), sim = simulationSession();
+    if (!simSelected && !motorView.anyEnabled && slidersUnlocked) {
+      slidersUnlocked = false;
+      for (const entry of entries) entry.cancel();
+    }
     toggleLabel.hidden = simSelected;
-    toggle.checked = anyEnabled;
-    toggle.indeterminate = submittingPolicy || Boolean(pendingPolicy) || (anyEnabled && !allEnabled);
-    toggle.disabled = simSelected || !store.conn.connected || !controlled.length || submittingPolicy || Boolean(pendingPolicy) || (Boolean(enableError) && !anyEnabled);
-    disableButton.hidden = simSelected || !controlled.length || !enableError || anyEnabled;
-    disableButton.disabled = !store.conn.connected || submittingPolicy || Boolean(pendingPolicy);
+    toggle.checked = slidersUnlocked;
+    toggle.disabled = simSelected || !store.conn.connected || !motorView.anyEnabled;
     const hostReject = !simSelected && store.commandStatus.data?.model === MODEL
       ? String(store.commandStatus.data.reject || '') : '';
     const reason = simSelected ? sim?.reject || (sim ? '' : '等待 MuJoCo 位置控制')
-      : hostReject ? `主机拒绝：${hostReject}` : controlError || enableError;
+      : hostReject ? `主机拒绝：${hostReject}`
+      : !motorView.anyEnabled ? '请先在顶栏开启「整机使能」' : '';
     result.textContent = simSelected ? reason || 'MuJoCo 位置控制'
-      : submittingPolicy ? '正在提交使能请求…' : pendingPolicy ? policyResult : reason || policyResult;
-    result.classList.toggle('warn', Boolean(reason));
-    toggleLabel.title = reason || '使能当前模型的在线电机，允许部分传动组；失能覆盖已发现的模型电机，状态以 MCU 确认为准';
+      : reason || motorView.statusText || (slidersUnlocked ? '滑块已解锁（拖动实时跟随）' : '滑块已锁定（勾选解锁后可拖动）');
+    result.classList.toggle('warn', Boolean(reason || motorView.warn));
     const source = $('jointFeedbackSource'), feedback = store.bench.feedback;
     if (source) {
       source.textContent = feedback ? (feedback.error ||

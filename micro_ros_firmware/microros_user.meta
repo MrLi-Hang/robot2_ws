@@ -2,7 +2,7 @@
     "names": {
         "microxrcedds_client": {
             "cmake-args": [
-                "-DUCLIENT_CUSTOM_TRANSPORT_MTU=1024"
+                "-DUCLIENT_CUSTOM_TRANSPORT_MTU=3072"
             ]
         },
         "rmw_microxrcedds": {
@@ -14,7 +14,7 @@
                 "-DRMW_UXRCE_MAX_CLIENTS=0",
                 "-DRMW_UXRCE_MAX_HISTORY=4",
                 "-DRMW_UXRCE_TRANSPORT=custom",
-                "-DRMW_UXRCE_STREAM_HISTORY=8"
+                "-DRMW_UXRCE_STREAM_HISTORY=4"
             ]
         }
     }

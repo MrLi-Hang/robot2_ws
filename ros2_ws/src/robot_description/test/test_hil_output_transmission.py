@@ -159,14 +159,16 @@ def test_hil_quantized_wrist_endpoint_keeps_dynamic_limits_and_can_move_back(tmp
     driver = build(tmp_path)
     model = WorkbenchModel(str(driver), str(tmp_path / 'urdf/full_body_robot.hil.urdf'))
     positions = dict.fromkeys(model.joint_names, 0.)
-    positions.update(left_wrist_pitch=.2618197668203044,
-                     left_wrist_roll=.0001795660080412916)
+    pitch_max = model.active_limits(positions)['left_wrist_pitch'][1]
+    positions.update(left_wrist_pitch=pitch_max + 2e-5,
+                     left_wrist_roll=1.8e-4)
     message = JointState(name=model.joint_names, position=list(positions.values()),
                          velocity=[0.] * len(positions), effort=[0.] * len(positions))
     message.header.stamp.sec = 10
     measured = model.feedback(message, 10_000_000_000)
     bounds = model.active_limits({name: axis.position for name, axis in measured.items()})
-    assert bounds['left_wrist_pitch'][1] == pytest.approx(.26179938779914946)
-    target = JointState(name=['left_wrist_pitch'], position=[.25], header=message.header)
+    assert bounds['left_wrist_pitch'][1] == pytest.approx(pitch_max, abs=1e-4)
+    retreat = pitch_max - 0.02
+    target = JointState(name=['left_wrist_pitch'], position=[retreat], header=message.header)
     result = model.joint_target(target, measured, 10_000_000_000)
-    assert result.position[list(result.name).index('left_wrist_pitch')] == .25
+    assert result.position[list(result.name).index('left_wrist_pitch')] == pytest.approx(retreat)

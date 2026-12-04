@@ -445,6 +445,36 @@ static control_mailbox_config_request_t make_direction_request(uint32_t request_
   return request;
 }
 
+static void test_config_set_kp_kd_max_value_range() {
+  control_mailbox_t mailbox{};
+  control_mailbox_init(&mailbox);
+
+  control_mailbox_config_request_t req{};
+  req.request_id = 1U;
+  req.received_tick_ms = 10U;
+  req.motor_id = 3U;
+  req.kind = CONTROL_MAILBOX_CONFIG_SET_KP_MAX;
+  req.value.kp_max_raw = 2500U;
+  assert(control_mailbox_submit_config(&mailbox, &req));
+
+  req.request_id = 2U;
+  req.value.kp_max_raw = 0U;
+  assert(!control_mailbox_submit_config(&mailbox, &req));
+
+  req.request_id = 3U;
+  req.value.kp_max_raw = 16777216U;
+  assert(!control_mailbox_submit_config(&mailbox, &req));
+
+  req.request_id = 4U;
+  req.kind = CONTROL_MAILBOX_CONFIG_SET_KD_MAX;
+  req.value.kd_max_raw = 500U;
+  assert(control_mailbox_submit_config(&mailbox, &req));
+
+  req.request_id = 5U;
+  req.value.kd_max_raw = 0U;
+  assert(!control_mailbox_submit_config(&mailbox, &req));
+}
+
 static void test_config_set_direction_value_range() {
   control_mailbox_t mailbox{};
   control_mailbox_init(&mailbox);
@@ -597,6 +627,7 @@ int main() {
   test_safety_protect_request_validation();
   test_save_request_validation();
   test_config_set_direction_value_range();
+  test_config_set_kp_kd_max_value_range();
   test_set_zero_request_is_accepted();
   test_command_snapshot_is_complete_and_latest_wins();
   test_command_snapshot_accepts_capacity_targets_and_rejects_invalid_data();

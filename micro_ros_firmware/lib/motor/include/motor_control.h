@@ -178,6 +178,8 @@ typedef struct {
 // **稀疏语义**：只影响 targets 里列出的电机，未列出的保持原状——这不是
 // 命令快照的「缺席即软停」。整条校验，非法即整条拒绝、绝不部分采纳。
 // ---------------------------------------------------------------------------
+#define MOTOR_CONTROL_SPRING_TORQUE_KEEP (-1.0f)
+
 typedef struct {
   uint16_t motor_id;
   bool enabled;
@@ -186,6 +188,7 @@ typedef struct {
   // 该台设备侧保护**确知为关**时的显式武装确认（每次都要）。它不是代数门：
   // policy_generation 承担「未武装 → 武装需新意图」，两者语义不同、不能互替。
   bool confirm_unprotected;
+  float max_spring_torque_nm;
 } motor_control_policy_target_t;
 
 typedef struct {
@@ -449,10 +452,10 @@ typedef struct {
   // 未绑定/系数未知为 NaN。**反馈估计走的是 Kt 链，与它不是同一个数**——
   // R48 上分别是 3.44 与 5.05 N·m/A（11/3.2 对 0.1×101×0.5），差 1.47 倍。
   float torque_per_amp;
-  uint8_t dev_raw_present;
-  uint32_t dev_raw[MOTOR_PROTOCOL_PARAM_SLOT_COUNT]; // cnt/cnt/RPM/mA/保护开关/方向
+  uint16_t dev_raw_present;
+  uint32_t dev_raw[MOTOR_PROTOCOL_PARAM_SLOT_COUNT]; // cnt/cnt/RPM/mA/保护开关/方向/T_max/ID/Kp_max/Kd_max
   // 固件记录原值是上电比对基准；设备回读缺失时，存储投影保留此基准。
-  uint8_t record_raw_present;
+  uint16_t record_raw_present;
   uint32_t record_raw[MOTOR_PROTOCOL_PARAM_SLOT_COUNT];
   // 设备端原值对应的关节侧换算值（与 dev_raw 同槽位索引）：DeviceParamReport
   // 的"驱动板"那一行。缺失槽位为 NaN。
@@ -461,15 +464,15 @@ typedef struct {
   float record_si[MOTOR_PROTOCOL_PARAM_SLOT_COUNT];
   // 已写、未保存的槽位位图（1u << MOTOR_PROTOCOL_PARAM_SLOT_*；0 = 已保存）。
   // 含易失槽（保护开关 / 方向）——它们没有设备保存码，但记录要落 W25 才生效。
-  uint8_t record_dirty_slots;
+  uint16_t record_dirty_slots;
   // 记录与设备**对不上**的槽位位图（口径同 DEV_INIT 事件的 detail）。
   // dev_init == MISMATCH 时它点名是哪几项；其余态为 0。
-  uint8_t dev_mismatch_mask;
+  uint16_t dev_mismatch_mask;
 } motor_control_param_view_t;
 
-// 六个设备端原值是否齐全（页面/工具判"设备真值可完整显示"）。
+// 全部设备端原值是否齐全（页面/工具判"设备真值可完整显示"）。
 #define MOTOR_CONTROL_DEV_RAW_ALL \
-  ((uint8_t)((1U << MOTOR_PROTOCOL_PARAM_SLOT_COUNT) - 1U))
+  ((uint16_t)((1U << MOTOR_PROTOCOL_PARAM_SLOT_COUNT) - 1U))
 
 // 只读参数视图副本（固定容量，按注册表顺序）；未发现电机不在结果中。
 size_t motor_control_copy_param_views(motor_control_context_t *ctx,
@@ -494,7 +497,7 @@ typedef struct {
   // 写入设备时实际落在设备里的原值（与上列 SI 值同一次事务产生）：
   // 上电比对比的是这一组，设备端原值不随换算系数漂移。
   uint32_t device_raw[MOTOR_PROTOCOL_PARAM_SLOT_COUNT];
-  uint8_t device_raw_present; // 位图 = 1u << slot
+  uint16_t device_raw_present; // 位图 = 1u << slot
 } motor_control_stored_params_t;
 
 // 套用 boot 存储参数（幂等：套尽的电机 mask 清零；Profile 未绑定的电机

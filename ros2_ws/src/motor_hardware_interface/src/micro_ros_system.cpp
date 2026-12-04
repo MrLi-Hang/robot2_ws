@@ -720,14 +720,19 @@ hardware_interface::return_type MicroRosSystem::perform_command_mode_switch(
     [this](const auto &name) { return required_command_interfaces_.count(name); });
   const bool motion_claimed = std::includes(next.begin(), next.end(),
     required_command_interfaces_.begin(), required_command_interfaces_.end());
+  const bool effort_claimed = !effort_command_interfaces_.empty() &&
+    std::includes(next.begin(), next.end(),
+                  effort_command_interfaces_.begin(), effort_command_interfaces_.end());
+  const bool any_claimed = motion_claimed || effort_claimed;
+  const bool opening_writer = (!writer_enabled_ && any_claimed) || start_motion;
   const bool effort_changed = std::any_of(start_interfaces.begin(), start_interfaces.end(),
     [this](const auto &name) { return effort_command_interfaces_.count(name); }) ||
     std::any_of(stop_interfaces.begin(), stop_interfaces.end(),
     [this](const auto &name) { return effort_command_interfaces_.count(name); });
-  if (start_motion || effort_changed || !motion_claimed) {
+  if (start_motion || effort_changed || !any_claimed) {
     std::fill(command_effort_.begin(), command_effort_.end(), 0.0);
   }
-  if (start_motion) {
+  if (opening_writer) {
     const auto now = Clock::now();
     std::string error;
     if (!active_ || faulted_ || !control_current(now, false, error) ||
@@ -741,8 +746,18 @@ hardware_interface::return_type MicroRosSystem::perform_command_mode_switch(
     }
     writer_enabled_ = true;
     armed_ = controls_armed(now, error);
-  } else if (!motion_claimed) {
+  } else if (!any_claimed) {
     close_writer();
+  } else if (!motion_claimed && effort_claimed) {
+    const auto invalid = std::numeric_limits<double>::quiet_NaN();
+    for (std::size_t index = 0; index < info_.joints.size(); ++index) {
+      if (std::isfinite(position_[index])) {
+        command_position_[index] = position_[index];
+      }
+      command_velocity_[index] = 0.0;
+      recovery_min_[index] = invalid;
+      recovery_max_[index] = invalid;
+    }
   }
   claimed_command_interfaces_ = std::move(next);
   return hardware_interface::return_type::OK;
@@ -757,6 +772,9 @@ bool MicroRosSystem::command_valid(std::string &error) {
     error = "command interface storage is invalid";
     return false;
   }
+  const bool motion_claimed = std::includes(
+    claimed_command_interfaces_.begin(), claimed_command_interfaces_.end(),
+    required_command_interfaces_.begin(), required_command_interfaces_.end());
   for (std::size_t index = 0; index < info_.joints.size(); ++index) {
     double &position = command_position_[index];
     double &velocity = command_velocity_[index];
@@ -764,68 +782,70 @@ bool MicroRosSystem::command_valid(std::string &error) {
       error = "joint command is NaN/Inf: " + info_.joints[index].name;
       return false;
     }
-    position = normalize_boundary_roundoff(position, position_limits_[index].min,
-                                          position_limits_[index].max);
-    velocity = normalize_boundary_roundoff(velocity, velocity_limits_[index].min,
-                                          velocity_limits_[index].max);
-    constexpr double kHoldComplianceRad = 0.02;
-    constexpr double kComplianceBulgeRad = 0.002;
-    const double measured = index < position_.size()
-      ? position_[index] : std::numeric_limits<double>::quiet_NaN();
-    const bool below_min = !within(position_limits_[index].min, position, false);
-    const bool above_max = !within(position_limits_[index].max, position, true);
-    const auto invalid = std::numeric_limits<double>::quiet_NaN();
-    if (!below_min && !above_max) {
-      recovery_min_[index] = invalid;
-      recovery_max_[index] = invalid;
-    } else {
-      bool compliance_ok = false;
-      if (above_max && !below_min && position_limits_[index].max) {
-        const double max_limit = *position_limits_[index].max;
-        double ceil = invalid;
-        if (std::isfinite(recovery_max_[index])) {
-          ceil = recovery_max_[index];
-        } else if (std::isfinite(measured) &&
-                   measured >= max_limit - kComplianceBulgeRad &&
-                   (measured - max_limit) <= kHoldComplianceRad) {
-          ceil = std::min(max_limit + kHoldComplianceRad,
-                          std::max(measured, max_limit) + kComplianceBulgeRad);
+    if (motion_claimed) {
+      position = normalize_boundary_roundoff(position, position_limits_[index].min,
+                                            position_limits_[index].max);
+      velocity = normalize_boundary_roundoff(velocity, velocity_limits_[index].min,
+                                            velocity_limits_[index].max);
+      constexpr double kHoldComplianceRad = 0.02;
+      constexpr double kComplianceBulgeRad = 0.002;
+      const double measured = index < position_.size()
+        ? position_[index] : std::numeric_limits<double>::quiet_NaN();
+      const bool below_min = !within(position_limits_[index].min, position, false);
+      const bool above_max = !within(position_limits_[index].max, position, true);
+      const auto invalid = std::numeric_limits<double>::quiet_NaN();
+      if (!below_min && !above_max) {
+        recovery_min_[index] = invalid;
+        recovery_max_[index] = invalid;
+      } else {
+        bool compliance_ok = false;
+        if (above_max && !below_min && position_limits_[index].max) {
+          const double max_limit = *position_limits_[index].max;
+          double ceil = invalid;
+          if (std::isfinite(recovery_max_[index])) {
+            ceil = recovery_max_[index];
+          } else if (std::isfinite(measured) &&
+                     measured >= max_limit - kComplianceBulgeRad &&
+                     (measured - max_limit) <= kHoldComplianceRad) {
+            ceil = std::min(max_limit + kHoldComplianceRad,
+                            std::max(measured, max_limit) + kComplianceBulgeRad);
+          }
+          if (std::isfinite(ceil) &&
+              (position - max_limit) <= kHoldComplianceRad &&
+              position <= ceil + 1e-6) {
+            compliance_ok = true;
+            recovery_max_[index] = ceil;
+            recovery_min_[index] = invalid;
+          }
+        } else if (below_min && !above_max && position_limits_[index].min) {
+          const double min_limit = *position_limits_[index].min;
+          double floor = invalid;
+          if (std::isfinite(recovery_min_[index])) {
+            floor = recovery_min_[index];
+          } else if (std::isfinite(measured) &&
+                     measured <= min_limit + kComplianceBulgeRad &&
+                     (min_limit - measured) <= kHoldComplianceRad) {
+            floor = std::max(min_limit - kHoldComplianceRad,
+                             std::min(measured, min_limit) - kComplianceBulgeRad);
+          }
+          if (std::isfinite(floor) &&
+              (min_limit - position) <= kHoldComplianceRad &&
+              position >= floor - 1e-6) {
+            compliance_ok = true;
+            recovery_min_[index] = floor;
+            recovery_max_[index] = invalid;
+          }
         }
-        if (std::isfinite(ceil) &&
-            (position - max_limit) <= kHoldComplianceRad &&
-            position <= ceil + 1e-6) {
-          compliance_ok = true;
-          recovery_max_[index] = ceil;
-          recovery_min_[index] = invalid;
-        }
-      } else if (below_min && !above_max && position_limits_[index].min) {
-        const double min_limit = *position_limits_[index].min;
-        double floor = invalid;
-        if (std::isfinite(recovery_min_[index])) {
-          floor = recovery_min_[index];
-        } else if (std::isfinite(measured) &&
-                   measured <= min_limit + kComplianceBulgeRad &&
-                   (min_limit - measured) <= kHoldComplianceRad) {
-          floor = std::max(min_limit - kHoldComplianceRad,
-                           std::min(measured, min_limit) - kComplianceBulgeRad);
-        }
-        if (std::isfinite(floor) &&
-            (min_limit - position) <= kHoldComplianceRad &&
-            position >= floor - 1e-6) {
-          compliance_ok = true;
-          recovery_min_[index] = floor;
-          recovery_max_[index] = invalid;
+        if (!compliance_ok) {
+          error = "joint position command exceeds host position limit: " + info_.joints[index].name;
+          return false;
         }
       }
-      if (!compliance_ok) {
-        error = "joint position command exceeds host position limit: " + info_.joints[index].name;
+      if (!within(velocity_limits_[index].min, velocity, false) ||
+          !within(velocity_limits_[index].max, velocity, true)) {
+        error = "joint velocity command exceeds URDF limit: " + info_.joints[index].name;
         return false;
       }
-    }
-    if (!within(velocity_limits_[index].min, velocity, false) ||
-        !within(velocity_limits_[index].max, velocity, true)) {
-      error = "joint velocity command exceeds URDF limit: " + info_.joints[index].name;
-      return false;
     }
     if (claimed_command_interfaces_.count(info_.joints[index].name + "/effort")) {
       const double effort = command_effort_[index];
@@ -1053,6 +1073,15 @@ MicroRosSystem::write(const rclcpp::Time &time, const rclcpp::Duration &period) 
     return hardware_interface::return_type::OK;
   }
   armed_ = true;
+  const bool motion_claimed = std::includes(
+    claimed_command_interfaces_.begin(), claimed_command_interfaces_.end(),
+    required_command_interfaces_.begin(), required_command_interfaces_.end());
+  if (!motion_claimed) {
+    for (std::size_t index = 0; index < info_.joints.size(); ++index) {
+      command_position_[index] = position_[index];
+      command_velocity_[index] = 0.0;
+    }
+  }
   if (!command_valid(error)) {
     fail(error);
     publish(false, error);

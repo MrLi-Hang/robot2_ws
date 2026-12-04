@@ -21,6 +21,8 @@ def test_live_follows_individual_frames_with_consistent_robot_geometry(model, ta
     np.testing.assert_allclose(b['source'], sample['frames'][-1]['positions'], atol=5.1e-7)
     assert np.isfinite(b['joint_positions']).all()
     assert len(b['joint_positions']) == len(solver.scene['robot']['joint_names'])
+    assert len(b['control_joint_positions']) == len(solver.scene['robot']['control_joint_names'])
+    assert a['restart'] is False and b['restart'] is False
     assert len(b['robot']) == len(solver.scene['robot']['names'])
     assert not np.allclose(a['root_quaternion'], b['root_quaternion'])
     assert not list(tmp_path.iterdir())
@@ -61,7 +63,69 @@ def test_arm_movement_changes_robot_joints_and_limits_each_update(tmp_path):
     assert live.previous_index == 46
     # Rewinding playback reacquires the same pose as joining at that index.
     reset = live.frame(pose(10, 0))
+    assert reset['restart'] is True
     np.testing.assert_allclose(reset['joint_positions'], base['joint_positions'], atol=1e-7)
+
+
+def test_live_scene_exposes_control_joints_velocity_limits_and_mirror_map(tmp_path):
+    from test_vdmocap import NAMES, REST
+
+    root = Path(__file__).resolve().parents[2] / 'robot_description/models'
+    live = LivePose('full_body_robot', root, tmp_path, NAMES, REST.tolist())
+    robot = live.scene['robot']
+    names = robot['control_joint_names']
+    limits = robot['control_velocity_limits']
+    mirror_map = robot['mirror_map']
+
+    assert len(names) == 37
+    assert len(limits) == 37
+    assert all(np.isfinite(v) and v > 0 for v in limits)
+    expected = {
+        'left_shoulder_pitch': ['right_shoulder_pitch', 1],
+        'left_shoulder_roll': ['right_shoulder_roll', -1],
+        'left_shoulder_yaw': ['right_shoulder_yaw', -1],
+        'left_elbow_pitch': ['right_elbow_pitch', 1],
+        'waist_pitch': ['waist_pitch', 1],
+        'waist_yaw': ['waist_yaw', -1],
+        'waist_roll': ['waist_roll', -1],
+        'pelvis_pitch': ['pelvis_pitch', 1],
+        'pelvis_roll': ['pelvis_roll', -1],
+    }
+    for joint, pair in expected.items():
+        assert mirror_map[joint] == pair
+
+
+def test_parse_live_endpoint_and_stream_override(monkeypatch, tmp_path):
+    from contextlib import contextmanager
+    import threading
+    from types import SimpleNamespace
+    from web_host import vdmocap_live as transport
+
+    assert transport.parse_live_endpoint({}, '192.168.1.9', 7000) == ('192.168.1.9', 7000)
+    assert transport.parse_live_endpoint({'ip': ' 10.0.0.8 ', 'port': '7100'}, '192.168.1.9', 7000) == (
+        '10.0.0.8', 7100
+    )
+    assert transport.parse_live_endpoint({'ip': '', 'port': None}, '192.168.1.9', 7000) == ('192.168.1.9', 7000)
+    for bad in ({'ip': 'not-an-ip'}, {'port': 0}, {'port': 70000}, {'port': True}, {'port': 'abc'}):
+        with pytest.raises(ValueError):
+            transport.parse_live_endpoint(bad, '192.168.1.9', 7000)
+
+    seen = []
+
+    @contextmanager
+    def connection(sdk_dir, ip, port):
+        seen.append((ip, port))
+        raise OSError('stop after connect')
+        yield
+
+    monkeypatch.setattr(transport, 'body_connection', connection)
+    stream = transport.LiveStream(tmp_path, '192.168.1.9', 7000)
+    events = []
+    with pytest.raises(OSError, match='stop after connect'):
+        stream.run('full_body_robot', SimpleNamespace(models_root=None, profiles_dir=None),
+                   events.append, threading.Event(), ip='10.0.0.8', port=7100)
+    assert seen == [('10.0.0.8', 7100)]
+    assert events[0]['endpoint'] == '10.0.0.8:7100'
 
 
 def test_sdk_stream_survives_pause_disconnect_and_rewind(monkeypatch, tmp_path):

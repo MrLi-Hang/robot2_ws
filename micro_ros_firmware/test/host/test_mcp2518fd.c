@@ -8,7 +8,9 @@ static uint8_t chip[4096];
 static bool connected, corrupt_once, int_connected = true, int_stuck_low;
 static bool unplug_on_ram_write, brownout_latched;
 static bool power_on = true;
-static unsigned resets, normal_tx, rx_pending, power_off_count, power_on_count;
+static uint32_t ext_power_mv = 24000U;
+static unsigned resets, normal_tx, rx_pending, power_off_count, power_on_count, spi_transfers, spi_inits;
+static uint32_t init_delay_ms_total;
 
 static void put32(unsigned reg, uint32_t value) {
   for (unsigned i = 0; i < 4; ++i) chip[reg + i] = value >> (8 * i);
@@ -48,7 +50,7 @@ static void reset_registers(void) {
   reset_fifos();
 }
 
-bool can4_spi_init(void) { return true; }
+bool can4_spi_init(void) { ++spi_inits; return true; }
 void can4_spi_power_set(bool on) {
   if (!on) {
     if (power_on) ++power_off_count;
@@ -61,13 +63,15 @@ void can4_spi_power_set(bool on) {
     power_on = true;
   }
 }
-void can4_init_delay_ms(uint32_t ms) { (void)ms; }
+uint32_t can4_ext_power_mv(void) { return ext_power_mv; }
+void can4_init_delay_ms(uint32_t ms) { init_delay_ms_total += ms; }
 bool can4_irq_asserted(void) {
   return int_stuck_low || (int_connected && (chip[0x6c] & 9U) &&
       (chip[0x68] & 1U) && (chip[0x1e] & 2U));
 }
 
 bool can4_spi_transfer(const uint8_t *tx, uint8_t *rx, uint16_t length, bool may_block) {
+  ++spi_transfers;
   unsigned addr = ((tx[0] & 15U) << 8) | tx[1];
   assert(length <= CAN4_SPI_MAX_BYTES);
   assert(may_block == (tx[0] >> 4 == 11 && addr >= 0x400 && addr < 0xc00));
@@ -234,4 +238,85 @@ int main(void) {
     mcp2518fd_drain(&ring, t);
   }
   assert(mcp2518fd_ready() && (chip[0x60] & 1U) == 1U && mcp2518fd_transmit(&frame, 15));
+
+  // 5) 仅 USB 供电开机（VCC_IN=0）：不使能 PC15、不初始化 SPI、不发 SPI，轮询数秒仍保持静默；滞回区间 7V 不误触发。
+  ext_power_mv = 0U;
+  unsigned prev_spi = spi_transfers, prev_spi_inits = spi_inits;
+  prev_on = power_on_count;
+  assert(!mcp2518fd_init() && !mcp2518fd_ready() && !power_on);
+  assert(spi_transfers == prev_spi && spi_inits == prev_spi_inits && power_on_count == prev_on);
+  for (int i = 0; i < 30; ++i) {
+    t += 100U;
+    mcp2518fd_drain(&ring, t);
+  }
+  assert(!mcp2518fd_ready() && !power_on && spi_transfers == prev_spi &&
+         spi_inits == prev_spi_inits && power_on_count == prev_on);
+  ext_power_mv = 7000U; // 低于 CAN4_EXT_POWER_ON_MV(8000)，保持关闭
+  t += 250U;
+  mcp2518fd_drain(&ring, t);
+  assert(!mcp2518fd_ready() && !power_on && spi_transfers == prev_spi &&
+         spi_inits == prev_spi_inits && power_on_count == prev_on);
+
+  // 5b) 模拟 USB 枚举期间插入外接电源：power_on 初始为 false，mcp2518fd_init() 使能 PC15、等待稳定时间再初始化上线。
+  ext_power_mv = 24000U;
+  uint32_t prev_delay = init_delay_ms_total;
+  prev_on = power_on_count;
+  assert(mcp2518fd_init() && mcp2518fd_ready() && power_on);
+  assert(power_on_count == prev_on + 1U && init_delay_ms_total >= prev_delay + 30U);
+  // 复位回仅 USB 无电状态以测场景 6（运行期插电热恢复）
+  ext_power_mv = 0U;
+  assert(!mcp2518fd_init() && !mcp2518fd_ready() && !power_on);
+  prev_on = power_on_count;
+
+  // 6) 运行中插上外接电源（24V）：使能 PC15 并完成非阻塞重初始化上线。
+  ext_power_mv = 24000U;
+  for (int i = 0; i < 40 && !mcp2518fd_ready(); ++i) {
+    t += 50U;
+    mcp2518fd_drain(&ring, t);
+  }
+  assert(mcp2518fd_ready() && power_on && power_on_count == prev_on + 1U && mcp2518fd_transmit(&frame, 15));
+
+  // 7) 在线运行中拔掉外接电源：7V 仍维持在线（滞回），跌至 0V 后立即断电释放引脚且不再重试 SPI。
+  ext_power_mv = 7000U;
+  t += 250U;
+  mcp2518fd_drain(&ring, t);
+  assert(mcp2518fd_ready() && power_on);
+  ext_power_mv = 0U;
+  t += 250U;
+  mcp2518fd_drain(&ring, t);
+  assert(!mcp2518fd_ready() && !power_on);
+  prev_spi = spi_transfers;
+  prev_on = power_on_count;
+  for (int i = 0; i < 30; ++i) {
+    t += 100U;
+    mcp2518fd_drain(&ring, t);
+  }
+  assert(!mcp2518fd_ready() && !power_on && spi_transfers == prev_spi && power_on_count == prev_on);
+
+  // 8) 欠压重试进入 R_POWER_OFF 期间拔掉外接电源：等待到期后不得重新拉高 PC15。
+  ext_power_mv = 24000U;
+  for (int i = 0; i < 40 && !mcp2518fd_ready(); ++i) {
+    t += 50U;
+    mcp2518fd_drain(&ring, t);
+  }
+  assert(mcp2518fd_ready() && power_on);
+  brownout_latched = true;
+  prev_off = power_off_count;
+  t += 600U;
+  mcp2518fd_drain(&ring, t); // 触发健康检查失败进入离线重试
+  assert(!mcp2518fd_ready());
+  // 推进状态机直至进入 R_POWER_OFF（power_on 刚被拉低）
+  for (int i = 0; i < 120 && power_off_count == prev_off; ++i) {
+    t += 50U;
+    mcp2518fd_drain(&ring, t);
+  }
+  assert(power_off_count == prev_off + 1U && !power_on);
+  // 在 POWER_OFF_MS(60ms) 到期前拔掉外接电源，随后推进超过 60ms 及更长时间
+  ext_power_mv = 0U;
+  prev_on = power_on_count;
+  for (int i = 0; i < 40; ++i) {
+    t += 25U;
+    mcp2518fd_drain(&ring, t);
+  }
+  assert(!power_on && power_on_count == prev_on && !mcp2518fd_ready());
 }

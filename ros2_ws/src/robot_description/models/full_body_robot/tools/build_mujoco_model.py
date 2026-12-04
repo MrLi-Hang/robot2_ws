@@ -419,6 +419,21 @@ def write_standalone_urdf(mjcf, controlled_joints, limits):
     def add_body(body, parent):
         name = body.get("name")
         joints = body.findall("joint")
+        if parent is None:
+            has_pos = any(abs(v) > 1e-12 for v in np.fromstring(body.get("pos", "0 0 0"), sep=" "))
+            q_arr = np.fromstring(body.get("quat", "1 0 0 0"), sep=" ")
+            has_rot = abs(abs(q_arr[0]) - 1.0) > 1e-12 or any(abs(v) > 1e-12 for v in q_arr[1:])
+            if has_pos or has_rot:
+                ET.SubElement(robot, "link", name="world")
+                wj = ET.SubElement(robot, "joint", name=f"world_to_{name}", type="fixed")
+                ET.SubElement(wj, "parent", link="world")
+                ET.SubElement(wj, "child", link=name)
+                add_origin(wj, body)
+        elif not joints:
+            fj = ET.SubElement(robot, "joint", name=f"{parent}_to_{name}", type="fixed")
+            ET.SubElement(fj, "parent", link=parent)
+            ET.SubElement(fj, "child", link=name)
+            add_origin(fj, body)
         for index, source in enumerate(joints):
             child = name if index == len(joints) - 1 else f"{name}_axis_frame_{index + 1}"
             if child != name:

@@ -317,7 +317,7 @@ static void bring_vaxor_to_ready(motor_control_context_t *ctx, uint16_t motor_id
 
 // 设备六个管理对象的顺序（与 adapter 的 REFRESH 阶段同序）。
 static const uint16_t kDevIndex[MOTOR_PROTOCOL_PARAM_SLOT_COUNT] = {
-  0x607DU, 0x607DU, 0x6080U, 0x2538U, 0x2650U, 0x2541U, 0x2546U, 0x2530U};
+  0x607DU, 0x607DU, 0x6080U, 0x2538U, 0x2650U, 0x2541U, 0x2546U, 0x2530U, 0x2544U, 0x2545U};
 // 子索引与 adapter 的 REFRESH 阶段表一致；安全槽为 0x2650:00，
 // :01/:02 返回 ABORT 0x06090011。
 static const uint8_t kDevSub[MOTOR_PROTOCOL_PARAM_SLOT_COUNT] = {1U, 2U, 0U,
@@ -388,6 +388,8 @@ static uint32_t feed_device_params(motor_control_context_t *ctx, uint16_t node,
     motor_protocol_raw_frame_t ack =
         sdo_read_ack(node, stage,
             stage == MOTOR_PROTOCOL_PARAM_SLOT_T_MAX && raw[stage] == 0 ? 300U :
+            stage == MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX && raw[stage] == 0 ? 2500U :
+            stage == MOTOR_PROTOCOL_PARAM_SLOT_KD_MAX && raw[stage] == 0 ? 500U :
             stage == MOTOR_PROTOCOL_PARAM_SLOT_NODE_ID ? node : raw[stage], t + 1U);
     motor_control_on_raw_frame(ctx, &ack);
     t += 4U;
@@ -3224,6 +3226,10 @@ static void test_cerb_refresh_params_transaction() {
   r = sdo_read(0, 0x2546, 300, t + 1); motor_control_on_raw_frame(&ctx, &r);
   t += 10; motor_control_service(&ctx, t);
   r = sdo_read(0, 0x2530, 7, t + 1); motor_control_on_raw_frame(&ctx, &r);
+  t += 10; motor_control_service(&ctx, t);
+  r = sdo_read(0, 0x2544, 2500, t + 1); motor_control_on_raw_frame(&ctx, &r);
+  t += 10; motor_control_service(&ctx, t);
+  r = sdo_read(0, 0x2545, 500, t + 1); motor_control_on_raw_frame(&ctx, &r);
   assert(has_result_event(&ctx, 41U, MOTOR_PROTOCOL_CONFIG_OK));
   const motor_control_param_view_t *v = view_of(&ctx, 7);
   assert(v->limits_valid);
@@ -3416,6 +3422,10 @@ static void test_stored_apply_does_not_override_refreshed_shadow() {
   auto f7 = sdo(0, 0x2546, 300, t + 1); motor_control_on_raw_frame(&ctx, &f7);
   t += 10; motor_control_service(&ctx, t);
   auto f8 = sdo(0, 0x2530, 7, t + 1); motor_control_on_raw_frame(&ctx, &f8);
+  t += 10; motor_control_service(&ctx, t);
+  auto f9 = sdo(0, 0x2544, 2500, t + 1); motor_control_on_raw_frame(&ctx, &f9);
+  t += 10; motor_control_service(&ctx, t);
+  auto f10 = sdo(0, 0x2545, 500, t + 1); motor_control_on_raw_frame(&ctx, &f10);
   assert(has_result_event(&ctx, 51U, MOTOR_PROTOCOL_CONFIG_OK));
 
   // 回读之后：来源转为设备，记录不得再覆盖影子（设备为准）。
@@ -4184,6 +4194,10 @@ static void test_device_param_four_reads_per_motor() {
         slot = 6U;
       } else if (index == 0x2530U) {
         slot = 7U;
+      } else if (index == 0x2544U) {
+        slot = 8U;
+      } else if (index == 0x2545U) {
+        slot = 9U;
       }
       if (read_seen[node - 1U] == 0U) {
         // 该台的第一条读请求必须是归一保护写的读回核验（0x2650:00）。
@@ -4198,7 +4212,9 @@ static void test_device_param_four_reads_per_motor() {
       }
       read_seen[node - 1U]++;
       motor_protocol_raw_frame_t ack =
-          sdo_read_ack(node, (uint8_t)slot, slot == 6U ? 300U : slot == 7U ? node : kR58Raw[slot], t + 1U);
+          sdo_read_ack(node, (uint8_t)slot,
+              slot == 6U ? 300U : slot == 7U ? node :
+              slot == 8U ? 2500U : slot == 9U ? 500U : kR58Raw[slot], t + 1U);
       motor_control_on_raw_frame(&ctx, &ack);
     }
     // 一问一答：同一总线上不允许出现两条同时在飞的 SDO 请求。
@@ -4928,7 +4944,7 @@ static void test_runtime_device_parameter_writes_are_retired() {
     MOTOR_PROTOCOL_CONFIG_SET_POSITION_LIMITS, MOTOR_PROTOCOL_CONFIG_SET_VELOCITY_LIMIT,
     MOTOR_PROTOCOL_CONFIG_SET_TORQUE_LIMIT,
     MOTOR_PROTOCOL_CONFIG_SET_SAFETY_PROTECT,
-    MOTOR_PROTOCOL_CONFIG_SET_T_MAX, MOTOR_PROTOCOL_CONFIG_SET_NODE_ID};
+    MOTOR_PROTOCOL_CONFIG_SET_NODE_ID};
   for (const auto kind : retired) {
     motor_protocol_config_request_t request{};
     request.request_id = 100 + kind; request.motor_id = 7; request.kind = kind;
@@ -5071,8 +5087,45 @@ static void test_set_zero_timeout_and_unsupported_never_enable_or_save() {
   motor_control_init(&ctx, g_adapters, 2);
   bring_vaxor_to_ready(&ctx, 7, "vaxor_2550", 100);
   disable_for_zero(&ctx, 7);
+  // Vaxor 支持 SET_ZERO：发 0x502+4n {0, 1, 0, ...} 并等待 0x702+4n 位置归零确认。
   assert(motor_control_submit_config(&ctx, &zero, 110));
-  assert(has_result_event(&ctx, 301, MOTOR_PROTOCOL_CONFIG_UNSUPPORTED));
+  motor_control_service(&ctx, 111);
+  assert(flush_tx(&ctx, frames, MOTOR_CONTROL_MAX_TX_PENDING) == 1);
+  assert(frames[0].can_id == 0x502U + 4U * 7U && frames[0].size == 8U && !frames[0].is_fd);
+  assert(frames[0].data[0] == 0U && frames[0].data[1] == 1U && frames[0].data[2] == 0U);
+  // 未归零的状态帧不触发完成。
+  const motor_protocol_model_profile_t *vp = ctx.entries[0].profile;
+  motor_protocol_joint_state_t nonzero_wire = {1.0 * vp->gear_ratio, 0.0, 0.0};
+  uint8_t nonzero_data[20];
+  motor_protocol_pack_vaxor_status(7, &nonzero_wire, 48.0, 0U, 1U, 0U, 0U, 1U, nonzero_data);
+  auto nonzero_st = raw_frame(0, motor_protocol_vaxor_status_id(7), 20, nonzero_data, 115);
+  motor_control_on_raw_frame(&ctx, &nonzero_st);
+  assert(!has_result_event(&ctx, 301, MOTOR_PROTOCOL_CONFIG_OK));
+  // 归零后的 20B 状态帧确认完成，保持失能。
+  auto zeroed_st = vaxor_status(7, 0, 120);
+  motor_control_on_raw_frame(&ctx, &zeroed_st);
+  assert(has_result_event(&ctx, 301, MOTOR_PROTOCOL_CONFIG_OK));
+  assert(!ctx.entries[0].tx_active && !ctx.entries[0].policy_enable && !ctx.entries[0].motion_enabled);
+
+  // Vaxor 设零超时：一直未归零则在 500ms 后超时，绝不使能。
+  zero.request_id = 302;
+  assert(motor_control_submit_config(&ctx, &zero, 200));
+  motor_control_service(&ctx, 201);
+  assert(flush_tx(&ctx, frames, MOTOR_CONTROL_MAX_TX_PENDING) == 1);
+  for (uint32_t tick = 220; tick <= 720; tick += 20) {
+    auto st = raw_frame(0, motor_protocol_vaxor_status_id(7), 20, nonzero_data, tick);
+    motor_control_on_raw_frame(&ctx, &st);
+    motor_control_service(&ctx, tick);
+  }
+  assert(has_result_event(&ctx, 302, MOTOR_PROTOCOL_CONFIG_TIMEOUT));
+  assert(!ctx.entries[0].tx_active && !ctx.entries[0].policy_enable && !ctx.entries[0].motion_enabled);
+
+  // Vaxor 不支持的配置命令（如 CLEAR_FAULT）仍应返回 UNSUPPORTED。
+  motor_protocol_config_request_t clear{};
+  clear.request_id = 303; clear.motor_id = 7;
+  clear.kind = MOTOR_PROTOCOL_CONFIG_CLEAR_FAULT;
+  assert(motor_control_submit_config(&ctx, &clear, 740));
+  assert(has_result_event(&ctx, 303, MOTOR_PROTOCOL_CONFIG_UNSUPPORTED));
   assert(!ctx.entries[0].tx_active && !ctx.entries[0].policy_enable);
 }
 
@@ -5214,8 +5267,8 @@ static void test_driver_direction_value_whitelist_and_cerb_only() {
     assert(!ctx.entries[0].tx_active);
   }
   r.kind = MOTOR_PROTOCOL_CONFIG_SAVE_DEVICE_FLASH;
-  for (uint8_t mask : {(uint8_t)0U, (uint8_t)1U,
-      (uint8_t)(MOTOR_PROTOCOL_PARAM_SAVE_SLOTS_MASK |
+  for (uint16_t mask : {(uint16_t)0U, (uint16_t)1U,
+      (uint16_t)(MOTOR_PROTOCOL_PARAM_SAVE_SLOTS_MASK |
       (1U << MOTOR_PROTOCOL_PARAM_SLOT_DIRECTION))}) {
     r.save_slots = mask;
     assert(!motor_control_submit_config(&ctx, &r, 110));
@@ -5272,8 +5325,402 @@ static void test_driver_direction_write_verifies_and_marks_record_dirty() {
   assert(has_result_event(&ctx, 920, MOTOR_PROTOCOL_CONFIG_OK));
 }
 
+static double unpack_cerb_mit_pos(const uint8_t *data) {
+  const uint16_t raw = (uint16_t)(((uint16_t)data[1] << 8U) | data[2]);
+  return ((double)raw / 65535.0 * 2.0 - 1.0) * 3.14;
+}
+
+static void test_spring_torque_limit_directional_rebound_and_keep() {
+  motor_control_context_t ctx;
+  motor_control_init(&ctx, g_adapters, 2);
+  // CERB R48-101（peak=11 Nm, default_kp=30）
+  bring_cerb_to_ready(&ctx, 7, "cerb_r48_101", 100);
+  uint32_t t = 150U;
+  motor_protocol_raw_frame_t fb0 = cerb_feedback(7, t);
+  motor_control_on_raw_frame(&ctx, &fb0);
+  motor_protocol_tx_frame_t frames[MOTOR_CONTROL_MAX_TX_PENDING];
+  while (flush_tx(&ctx, frames, MOTOR_CONTROL_MAX_TX_PENDING) > 0) {}
+
+  // 1) 下发独立弹簧上限 8.0 Nm（kp=30, kd=1），并等待 CERB 100ms 使能整定窗结束
+  motor_control_policy_snapshot_t p1 = {};
+  p1.received_tick_ms = t;
+  p1.request_id = 701U;
+  p1.policy_generation = 2U;
+  p1.target_count = 1U;
+  p1.targets[0] = {7U, true, 30.0f, 1.0f, true, 8.0f};
+  assert(motor_control_apply_policy(&ctx, &p1, t));
+  assert(fabsf(entry_of(&ctx, 7)->max_spring_torque_nm - 8.0f) < 1e-5f);
+  motor_control_command_snapshot_t s0 = make_snapshot(1U, t + 1U);
+  snapshot_add(&s0, 7U, 0.25f, 0.0f, 0.0f);
+  assert(motor_control_apply_command_snapshot(&ctx, &s0, t + 2U));
+  for (uint32_t dt = 20U; dt <= 120U; dt += 20U) {
+    motor_protocol_raw_frame_t fb_settle = cerb_feedback(7, t + dt);
+    motor_control_on_raw_frame(&ctx, &fb_settle);
+    motor_control_service(&ctx, t + dt);
+  }
+  t += 120U;
+  assert(!entry_of(&ctx, 7)->enable_pending);
+  while (flush_tx(&ctx, frames, MOTOR_CONTROL_MAX_TX_PENDING) > 0) {}
+
+  // 非法负值 (-2.0) 被拒
+  motor_control_policy_snapshot_t p_bad = p1;
+  p_bad.request_id = 702U;
+  p_bad.policy_generation = 3U;
+  p_bad.targets[0].max_spring_torque_nm = -2.0f;
+  assert(!motor_control_apply_policy(&ctx, &p_bad, t));
+
+  // 线性区：q_meas = 10° (~0.17453 rad), 目标 0.25 rad (偏差 ~0.075 rad -> 2.26 Nm < 8 Nm)
+  t += 10U;
+  fb0 = cerb_feedback(7, t);
+  motor_control_on_raw_frame(&ctx, &fb0);
+  const float q_meas = (float)entry_of(&ctx, 7)->measured.position_rad;
+  motor_control_command_snapshot_t s1 = make_snapshot(2U, t + 2U);
+  snapshot_add(&s1, 7U, 0.25f, 0.0f, 0.0f);
+  assert(motor_control_apply_command_snapshot(&ctx, &s1, t + 5U));
+  size_t n = flush_tx(&ctx, frames, MOTOR_CONTROL_MAX_TX_PENDING);
+  bool found = false;
+  for (size_t i = 0; i < n; ++i) {
+    if (frames[i].can_id == (0x110U | 7U) && frames[i].size == 12U) {
+      assert(fabs(unpack_cerb_mit_pos(frames[i].data) - 0.25) < 0.002);
+      found = true;
+    }
+  }
+  assert(found);
+  assert((entry_of(&ctx, 7)->limit_flags & MOTOR_PROTOCOL_LIMIT_SPRING) == 0U);
+
+  // 2) 非对称预算验证：tau_ff = +6.0 Nm（R48 peak = 11 Nm, cap = 8 Nm）
+  //    正向预算 = min(8, 11 - 6) = 5 Nm -> dq_pos = 5/30 = 0.16667 rad
+  //    负向预算 = min(8, 11 + 6) = 8 Nm -> dq_neg = 8/30 = 0.26667 rad
+  t += 25U;
+  motor_protocol_raw_frame_t fb = cerb_feedback(7, t);
+  motor_control_on_raw_frame(&ctx, &fb);
+  motor_control_command_snapshot_t s2 = make_snapshot(3U, t + 2U);
+  snapshot_add(&s2, 7U, 1.5f, 0.0f, 6.0f);
+  assert(motor_control_apply_command_snapshot(&ctx, &s2, t + 5U));
+  while (flush_tx(&ctx, frames, MOTOR_CONTROL_MAX_TX_PENDING) > 0) {}
+  // 推进 20ms 让线性插值到达 target=1.5f，再由 hold_step 发帧
+  t += 25U;
+  fb = cerb_feedback(7, t);
+  motor_control_on_raw_frame(&ctx, &fb);
+  motor_control_hold_step(&ctx, t);
+  n = flush_tx(&ctx, frames, MOTOR_CONTROL_MAX_TX_PENDING);
+  found = false;
+  for (size_t i = 0; i < n; ++i) {
+    if (frames[i].can_id == (0x110U | 7U) && frames[i].size == 12U) {
+      const double expected_hi = (double)q_meas + 5.0 / 30.0;
+      assert(fabs(unpack_cerb_mit_pos(frames[i].data) - expected_hi) < 0.002);
+      found = true;
+    }
+  }
+  assert(found);
+  assert((entry_of(&ctx, 7)->limit_flags & MOTOR_PROTOCOL_LIMIT_SPRING) != 0U);
+  // 回弹不变性：内部 target_position_rad 保持 1.5f 不被改写
+  assert(fabsf(entry_of(&ctx, 7)->target_position_rad - 1.5f) < 1e-5f);
+
+  // 负向超限验证：目标 -1.5 rad，同一 tau_ff=+6.0 Nm，负向预算 8 Nm
+  t += 20U;
+  fb = cerb_feedback(7, t);
+  motor_control_on_raw_frame(&ctx, &fb);
+  motor_control_command_snapshot_t s3 = make_snapshot(4U, t + 2U);
+  snapshot_add(&s3, 7U, -1.5f, 0.0f, 6.0f);
+  assert(motor_control_apply_command_snapshot(&ctx, &s3, t + 5U));
+  while (flush_tx(&ctx, frames, MOTOR_CONTROL_MAX_TX_PENDING) > 0) {}
+  t += 25U;
+  fb = cerb_feedback(7, t);
+  motor_control_on_raw_frame(&ctx, &fb);
+  motor_control_hold_step(&ctx, t);
+  n = flush_tx(&ctx, frames, MOTOR_CONTROL_MAX_TX_PENDING);
+  found = false;
+  for (size_t i = 0; i < n; ++i) {
+    if (frames[i].can_id == (0x110U | 7U) && frames[i].size == 12U) {
+      const double expected_lo = (double)q_meas - 8.0 / 30.0;
+      assert(fabs(unpack_cerb_mit_pos(frames[i].data) - expected_lo) < 0.002);
+      found = true;
+    }
+  }
+  assert(found);
+
+  // 3) KEEP (-1.0f) 保留已有上限：切零重力 kp=0 再切回 kp=30 时不丢失 8.0 Nm
+  t += 20U;
+  motor_control_policy_snapshot_t p_grav = {};
+  p_grav.received_tick_ms = t;
+  p_grav.request_id = 703U;
+  p_grav.policy_generation = 3U;
+  p_grav.target_count = 1U;
+  p_grav.targets[0] = {7U, true, 0.0f, 0.3f, true, MOTOR_CONTROL_SPRING_TORQUE_KEEP};
+  assert(motor_control_apply_policy(&ctx, &p_grav, t));
+  assert(fabsf(entry_of(&ctx, 7)->max_spring_torque_nm - 8.0f) < 1e-5f);
+
+  // 零重力 (kp=0) 下不钳制位置也不置位 LIMIT_SPRING
+  fb = cerb_feedback(7, t);
+  motor_control_on_raw_frame(&ctx, &fb);
+  motor_control_command_snapshot_t s4 = make_snapshot(5U, t + 2U);
+  snapshot_add(&s4, 7U, -1.5f, 0.0f, 0.0f);
+  assert(motor_control_apply_command_snapshot(&ctx, &s4, t + 5U));
+  assert((entry_of(&ctx, 7)->limit_flags & MOTOR_PROTOCOL_LIMIT_SPRING) == 0U);
+  while (flush_tx(&ctx, frames, MOTOR_CONTROL_MAX_TX_PENDING) > 0) {}
+
+  // 切回默认刚度并传入 KEEP，上限仍在，且传 0 可清除上限
+  motor_control_policy_snapshot_t p_rest = p_grav;
+  p_rest.request_id = 704U;
+  p_rest.policy_generation = 4U;
+  p_rest.targets[0].kp = 30.0f;
+  assert(motor_control_apply_policy(&ctx, &p_rest, t + 6U));
+  assert(fabsf(entry_of(&ctx, 7)->max_spring_torque_nm - 8.0f) < 1e-5f);
+  p_rest.request_id = 705U;
+  p_rest.policy_generation = 5U;
+  p_rest.targets[0].max_spring_torque_nm = 0.0f;
+  assert(motor_control_apply_policy(&ctx, &p_rest, t + 7U));
+  assert(entry_of(&ctx, 7)->max_spring_torque_nm == 0.0f);
+}
+
+static void test_vaxor_spring_torque_limit_converts_protocol_kp() {
+  motor_control_context_t ctx;
+  motor_control_init(&ctx, g_adapters, 2);
+  bring_vaxor_to_ready(&ctx, 5, "vaxor_2550", 100);
+  motor_protocol_tx_frame_t frames[MOTOR_CONTROL_MAX_TX_PENDING];
+  while (flush_tx(&ctx, frames, MOTOR_CONTROL_MAX_TX_PENDING) > 0) {}
+
+  motor_control_policy_snapshot_t p = {};
+  p.received_tick_ms = 200U;
+  p.request_id = 801U;
+  p.policy_generation = 2U;
+  p.target_count = 1U;
+  // vaxor_2550 default kp=0.008 -> kp_joint = (0.008/0.001115)*50*(0.042*50*0.65) ≈ 489.686 Nm/rad
+  p.targets[0] = {5U, true, 0.008f, 1.0f, true, 1.0f};
+  assert(motor_control_apply_policy(&ctx, &p, 200U));
+
+  motor_protocol_raw_frame_t fb = vaxor_reply(5, 0.0, 0.0, 0.0, 202U);
+  motor_control_on_raw_frame(&ctx, &fb);
+  motor_control_command_snapshot_t s = make_snapshot(1U, 203U);
+  snapshot_add(&s, 5U, 1.0f, 0.0f, 0.0f);
+  assert(motor_control_apply_command_snapshot(&ctx, &s, 205U));
+
+  size_t n = flush_tx(&ctx, frames, MOTOR_CONTROL_MAX_TX_PENDING);
+  bool found = false;
+  const double kp_joint = (0.008 / 0.001115) * 50.0 * (0.042 * 50.0 * 0.65);
+  const double expected_motor_rad = (1.0 / kp_joint) * 50.0;
+  for (size_t i = 0; i < n; ++i) {
+    if (frames[i].size == 12U &&
+        frames[i].can_id == motor_protocol_vaxor_command_id(5)) {
+      motor_protocol_joint_command_t wire = {};
+      assert(motor_protocol_unpack_vaxor_command(frames[i].data, 12, &wire));
+      assert(fabs(wire.position - expected_motor_rad) < 0.002);
+      found = true;
+    }
+  }
+  assert(found);
+  assert((entry_of(&ctx, 5)->limit_flags & MOTOR_PROTOCOL_LIMIT_SPRING) != 0U);
+}
+
+static void test_driver_kp_kd_max_write_verifies_updates_mit_and_rejects_invalid() {
+  motor_control_context_t ctx;
+  motor_control_init(&ctx, g_adapters, 2);
+  bring_cerb_to_ready(&ctx, 7, "cerb_r58_101", 100);
+  motor_protocol_config_request_t off{};
+  off.request_id = 600U; off.motor_id = 7U; off.kind = MOTOR_PROTOCOL_CONFIG_SET_ENABLE;
+  assert(motor_control_submit_config(&ctx, &off, 140U));
+
+  // Reject out-of-range values
+  motor_protocol_config_request_t bad{};
+  bad.request_id = 601U; bad.motor_id = 7U; bad.kind = MOTOR_PROTOCOL_CONFIG_SET_KP_MAX;
+  bad.kp_max_raw = 0U;
+  assert(!motor_control_submit_config(&ctx, &bad, 141U));
+  bad.request_id = 602U; bad.kp_max_raw = 16777216U;
+  assert(!motor_control_submit_config(&ctx, &bad, 142U));
+  bad.request_id = 603U; bad.kind = MOTOR_PROTOCOL_CONFIG_SET_KD_MAX; bad.kd_max_raw = 0U;
+  assert(!motor_control_submit_config(&ctx, &bad, 143U));
+
+  // Write Kp_max = 1000
+  motor_protocol_config_request_t set_kp{};
+  set_kp.request_id = 604U; set_kp.motor_id = 7U;
+  set_kp.kind = MOTOR_PROTOCOL_CONFIG_SET_KP_MAX; set_kp.kp_max_raw = 1000U;
+  assert(motor_control_submit_config(&ctx, &set_kp, 150U));
+  // Busy / config tx blocks enable
+  motor_protocol_config_request_t en{};
+  en.request_id = 605U; en.motor_id = 7U; en.kind = MOTOR_PROTOCOL_CONFIG_SET_ENABLE; en.enable = true;
+  assert(!motor_control_submit_config(&ctx, &en, 151U));
+  motor_control_service(&ctx, 152U);
+  motor_protocol_tx_frame_t tx[8];
+  (void)flush_tx(&ctx, tx, 8U);
+  auto wack = sdo_write_ack(7U, 0x2544U, 0U, 153U);
+  motor_control_on_raw_frame(&ctx, &wack);
+  motor_control_service(&ctx, 154U);
+  (void)flush_tx(&ctx, tx, 8U);
+  uint8_t rp[8] = {0x43U, 0x44U, 0x25U, 0U, 0xE8U, 0x03U, 0U, 0U};
+  auto rack = raw_frame(0, 0x587U, 8, rp, 155U); rack.is_fd = false;
+  motor_control_on_raw_frame(&ctx, &rack);
+  assert(has_result_event(&ctx, 604U, MOTOR_PROTOCOL_CONFIG_OK));
+  const motor_control_param_view_t *v = view_of(&ctx, 7U);
+  assert(v->dev_raw[MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX] == 1000U);
+  assert(v->record_raw[MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX] == 1000U);
+  assert(v->dev_si[MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX] == 1000.0f);
+
+  // Write Kd_max = 200
+  motor_protocol_config_request_t set_kd{};
+  set_kd.request_id = 606U; set_kd.motor_id = 7U;
+  set_kd.kind = MOTOR_PROTOCOL_CONFIG_SET_KD_MAX; set_kd.kd_max_raw = 200U;
+  assert(motor_control_submit_config(&ctx, &set_kd, 160U));
+  motor_control_service(&ctx, 161U);
+  (void)flush_tx(&ctx, tx, 8U);
+  wack = sdo_write_ack(7U, 0x2545U, 0U, 162U);
+  motor_control_on_raw_frame(&ctx, &wack);
+  motor_control_service(&ctx, 163U);
+  (void)flush_tx(&ctx, tx, 8U);
+  uint8_t rpd[8] = {0x43U, 0x45U, 0x25U, 0U, 0xC8U, 0x00U, 0U, 0U};
+  rack = raw_frame(0, 0x587U, 8, rpd, 164U); rack.is_fd = false;
+  motor_control_on_raw_frame(&ctx, &rack);
+  assert(has_result_event(&ctx, 606U, MOTOR_PROTOCOL_CONFIG_OK));
+  v = view_of(&ctx, 7U);
+  assert(v->dev_raw[MOTOR_PROTOCOL_PARAM_SLOT_KD_MAX] == 200U);
+  assert(v->record_raw[MOTOR_PROTOCOL_PARAM_SLOT_KD_MAX] == 200U);
+
+  // Verify MIT frame encoding uses updated kp_max=1000 and kd_max=200
+  motor_protocol_config_request_t pol{};
+  pol.request_id = 607U; pol.motor_id = 7U; pol.kind = MOTOR_PROTOCOL_CONFIG_SET_POLICY;
+  pol.enable = true; pol.kp = 500.0f; pol.kd = 5.0f;
+  pol.policy_generation = 10U; pol.max_spring_torque_nm = 0.0f;
+  assert(motor_control_submit_config(&ctx, &pol, 170U));
+  auto hb = cerb_feedback(7U, 171U);
+  motor_control_on_raw_frame(&ctx, &hb);
+  auto snap = make_snapshot(50U, 172U);
+  snapshot_add(&snap, 7U, 0.0f, 0.0f, 0.0f);
+  assert(motor_control_apply_command_snapshot(&ctx, &snap, 172U));
+  for (uint32_t dt = 20U; dt <= 120U; dt += 20U) {
+    hb = cerb_feedback(7U, 172U + dt);
+    motor_control_on_raw_frame(&ctx, &hb);
+    motor_control_service(&ctx, 172U + dt);
+  }
+  while (flush_tx(&ctx, tx, 8U) > 0U) {}
+  snap = make_snapshot(51U, 295U);
+  snapshot_add(&snap, 7U, 0.0f, 0.0f, 0.0f);
+  assert(motor_control_apply_command_snapshot(&ctx, &snap, 295U));
+  const size_t n = flush_tx(&ctx, tx, 8U);
+  bool found_mit = false;
+  for (size_t i = 0; i < n; ++i) {
+    if (tx[i].tx_class == MOTOR_PROTOCOL_TX_CLASS_P1) {
+      // kp_raw = round(500/1000 * 4095) = 2048; kd_raw = round(5/200 * 4095) = 102
+      const uint16_t kp_raw = (((uint16_t)(tx[i].data[4] & 0x0FU)) << 8U) | tx[i].data[5];
+      const uint16_t kd_raw = ((uint16_t)tx[i].data[6] << 4U) | (tx[i].data[7] >> 4U);
+      assert(kp_raw == 2048U && kd_raw == 102U);
+      found_mit = true;
+    }
+  }
+  assert(found_mit);
+
+  // Write T_max = 45 (and reject invalid 0 / >16777215)
+  motor_protocol_config_request_t bad_t{};
+  bad_t.request_id = 608U; bad_t.motor_id = 7U; bad_t.kind = MOTOR_PROTOCOL_CONFIG_SET_T_MAX;
+  bad_t.t_max_raw = 0U;
+  assert(!motor_control_submit_config(&ctx, &bad_t, 296U));
+  bad_t.request_id = 609U; bad_t.t_max_raw = 16777216U;
+  assert(!motor_control_submit_config(&ctx, &bad_t, 297U));
+
+  assert(motor_control_submit_config(&ctx, &off, 298U));
+  motor_protocol_config_request_t set_t{};
+  set_t.request_id = 610U; set_t.motor_id = 7U;
+  set_t.kind = MOTOR_PROTOCOL_CONFIG_SET_T_MAX; set_t.t_max_raw = 45U;
+  assert(motor_control_submit_config(&ctx, &set_t, 300U));
+  en.request_id = 611U;
+  assert(!motor_control_submit_config(&ctx, &en, 301U));
+  motor_control_service(&ctx, 302U);
+  (void)flush_tx(&ctx, tx, 8U);
+  wack = sdo_write_ack(7U, 0x2546U, 0U, 303U);
+  motor_control_on_raw_frame(&ctx, &wack);
+  motor_control_service(&ctx, 304U);
+  (void)flush_tx(&ctx, tx, 8U);
+  uint8_t rpt[8] = {0x43U, 0x46U, 0x25U, 0U, 45U, 0U, 0U, 0U};
+  rack = raw_frame(0, 0x587U, 8, rpt, 305U); rack.is_fd = false;
+  motor_control_on_raw_frame(&ctx, &rack);
+  assert(has_result_event(&ctx, 610U, MOTOR_PROTOCOL_CONFIG_OK));
+  v = view_of(&ctx, 7U);
+  assert(v->dev_raw[MOTOR_PROTOCOL_PARAM_SLOT_T_MAX] == 45U);
+  assert(v->record_raw[MOTOR_PROTOCOL_PARAM_SLOT_T_MAX] == 45U);
+  assert(v->dev_si[MOTOR_PROTOCOL_PARAM_SLOT_T_MAX] == 45.0f);
+
+  // Vaxor rejects SET_T_MAX
+  motor_control_context_t vctx;
+  motor_control_init(&vctx, g_adapters, 2);
+  bring_vaxor_to_ready(&vctx, 7U, "vaxor_2550", 100U);
+  motor_protocol_config_request_t voff{};
+  voff.request_id = 612U; voff.motor_id = 7U; voff.kind = MOTOR_PROTOCOL_CONFIG_SET_ENABLE;
+  assert(motor_control_submit_config(&vctx, &voff, 110U));
+  motor_protocol_config_request_t vt{};
+  vt.request_id = 613U; vt.motor_id = 7U;
+  vt.kind = MOTOR_PROTOCOL_CONFIG_SET_T_MAX; vt.t_max_raw = 45U;
+  assert(!motor_control_submit_config(&vctx, &vt, 111U));
+}
+
+static void test_cerb_spring_torque_uses_wire_clamped_kp_and_torque_limit() {
+  motor_control_context_t ctx;
+  motor_control_init(&ctx, g_adapters, 2);
+  bring_cerb_to_ready(&ctx, 7, "cerb_r58_101", 100);
+  motor_protocol_config_request_t off{};
+  off.request_id = 620U; off.motor_id = 7U; off.kind = MOTOR_PROTOCOL_CONFIG_SET_ENABLE;
+  assert(motor_control_submit_config(&ctx, &off, 140U));
+
+  auto *entry = motor_control_find_entry(&ctx, 7U);
+  // 模拟设备将 kp_max 设为 100、t_max 设为 20 N·m
+  entry->dev_raw[MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX] = 100U;
+  entry->dev_raw[MOTOR_PROTOCOL_PARAM_SLOT_T_MAX] = 20U;
+  entry->dev_raw_present |= (1U << MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX) |
+                            (1U << MOTOR_PROTOCOL_PARAM_SLOT_T_MAX);
+
+  // 请求 kp=500（将被线量程钳到 100），max_spring_torque_nm=10 N·m，tau_ff=30（将被线量程钳到 20 N·m）。
+  // dev_max_torque_nm 未有效时 tau_total_max = peak_torque_nm = 45 N·m；
+  // 弹簧位置预算应使用线钳后 tau_ff=20（tau_pos=min(10, 45-20)=10）与线钳后 kp=100（q_hi=0+10/100=0.1 rad），
+  // 而不是未钳的 tau_ff=30 与 kp=500（q_hi=0+10/500=0.02 rad）。
+  motor_protocol_config_request_t pol{};
+  pol.request_id = 621U; pol.motor_id = 7U; pol.kind = MOTOR_PROTOCOL_CONFIG_SET_POLICY;
+  pol.enable = true; pol.kp = 500.0f; pol.kd = 1.0f;
+  pol.policy_generation = 20U; pol.max_spring_torque_nm = 10.0f;
+  assert(motor_control_submit_config(&ctx, &pol, 150U));
+
+  motor_protocol_tx_frame_t tx[8];
+  auto hb = cerb_feedback(7U, 151U);
+  motor_control_on_raw_frame(&ctx, &hb);
+  auto snap = make_snapshot(60U, 152U);
+  snapshot_add(&snap, 7U, 0.0f, 0.0f, 0.0f);
+  assert(motor_control_apply_command_snapshot(&ctx, &snap, 152U));
+  for (uint32_t dt = 20U; dt <= 120U; dt += 20U) {
+    hb = cerb_feedback(7U, 152U + dt);
+    motor_control_on_raw_frame(&ctx, &hb);
+    motor_control_service(&ctx, 152U + dt);
+  }
+  while (flush_tx(&ctx, tx, 8U) > 0U) {}
+
+  const double q_meas = entry->measured.position_rad;
+  snap = make_snapshot(61U, 275U);
+  snapshot_add(&snap, 7U, 1.0f, 0.0f, 30.0f);
+  assert(motor_control_apply_command_snapshot(&ctx, &snap, 275U));
+  while (flush_tx(&ctx, tx, 8U) > 0U) {}
+  hb = cerb_feedback(7U, 295U);
+  motor_control_on_raw_frame(&ctx, &hb);
+  motor_control_hold_step(&ctx, 295U);
+  const size_t n = flush_tx(&ctx, tx, 8U);
+  bool found_mit = false;
+  for (size_t i = 0; i < n; ++i) {
+    if (tx[i].tx_class == MOTOR_PROTOCOL_TX_CLASS_P1) {
+      const uint16_t pos_raw = ((uint16_t)tx[i].data[1] << 8U) | tx[i].data[2];
+      const uint16_t kp_raw = (((uint16_t)(tx[i].data[4] & 0x0FU)) << 8U) | tx[i].data[5];
+      const uint16_t tq_raw = (((uint16_t)(tx[i].data[7] & 0x0FU)) << 8U) | tx[i].data[8];
+      const double pos = -3.14 + (double)pos_raw / 65535.0 * 6.28;
+      assert(fabs(pos - (q_meas + 0.1)) < 0.002);
+      assert(kp_raw == 4095U);
+      assert(tq_raw == 4095U);
+      found_mit = true;
+    }
+  }
+  assert(found_mit);
+  assert((entry_of(&ctx, 7U)->limit_flags & MOTOR_PROTOCOL_LIMIT_SPRING) != 0U);
+}
+
 int main() {
   bind_real_adapters();
+  test_cerb_spring_torque_uses_wire_clamped_kp_and_torque_limit();
+  test_driver_kp_kd_max_write_verifies_updates_mit_and_rejects_invalid();
+  test_spring_torque_limit_directional_rebound_and_keep();
+  test_vaxor_spring_torque_limit_converts_protocol_kp();
   test_driver_direction_and_save_require_idle_and_block_enable();
   test_vendor_admission_preserves_pointer_identity();
   test_driver_direction_value_whitelist_and_cerb_only();

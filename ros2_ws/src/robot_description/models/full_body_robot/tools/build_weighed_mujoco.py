@@ -44,7 +44,7 @@ DIFF_TO_URDF_JOINTS = {
     'hips': {'BN_hips_roll': 'pelvis_roll', 'BN_hips_pitch': 'pelvis_pitch'},
     'left_shoulder': {'BN_LeftShoulder_1': 'left_scapula_yaw', 'BN_LeftShoulder_2': 'left_scapula_roll'},
     'right_shoulder': {'BN_RightShoulder_1': 'right_scapula_yaw', 'BN_RightShoulder_2': 'right_scapula_roll'},
-    'left_wrist': {'BN_LeftHand_roll': 'left_wrist_roll', 'BN_LeftHand_pitch': 'left_wrist_pitch'},
+    'left_wrist': {'BN_LeftHand_roll': 'left_wrist_pitch', 'BN_LeftHand_pitch': 'left_wrist_roll'},
     'right_wrist': {'BN_RightHand_roll': 'right_wrist_pitch', 'BN_RightHand_pitch': 'right_wrist_roll'},
 }
 
@@ -126,6 +126,144 @@ WEIGHED_CAD_OVERRIDES = {
         ),
     },
 }
+
+
+SELF_COLLISION_PRIMARY_MESHES = {
+    'waist_roll': 'c_collision_waist_roll.STL',
+    'left_scapula_yaw': 'c_left_scapula_yaw.STL',
+    'left_scapula_roll': 'c_collision_left_scapula_roll.STL',
+    'left_shoulder_pitch': 'c_collision_left_shoulder_pitch.STL',
+    'left_shoulder_roll': 'c_collision_left_shoulder_roll.STL',
+    'left_shoulder_yaw': 'c_collision_left_shoulder_yaw.STL',
+    'left_elbow_pitch': 'c_collision_left_elbow_pitch.STL',
+    'left_forearm_yaw': 'c_collision_left_forearm_yaw.STL',
+    'left_wrist_pitch': 'c_left_wrist_pitch.STL',
+    'left_wrist_roll': 'c_left_wrist_roll.STL',
+    'right_scapula_yaw': 'c_right_scapula_yaw.STL',
+    'right_scapula_roll': 'c_collision_right_scapula_roll.STL',
+    'right_shoulder_pitch': 'c_collision_right_shoulder_pitch.STL',
+    'right_shoulder_roll': 'c_collision_right_shoulder_roll.STL',
+    'right_shoulder_yaw': 'c_collision_right_shoulder_yaw.STL',
+    'right_elbow_pitch': 'c_collision_right_elbow_pitch.STL',
+    'right_forearm_yaw': 'c_collision_right_forearm_yaw.STL',
+    'right_wrist_pitch': 'c_right_wrist_pitch.STL',
+    'right_wrist_roll': 'c_right_wrist_roll.STL',
+    'waist_pitch': 'c_waist_pitch.STL',
+    'waist_yaw': 'c_waist_yaw.STL',
+    'Base_link': 'c_collision_Base_link.STL',
+    'pelvis_roll': 'c_pelvis_roll.STL',
+    'pelvis_pitch': 'c_collision_pelvis_pitch.STL',
+    'left_hip_pitch': 'c_left_hip_pitch.STL',
+    'left_hip_roll': 'c_collision_left_hip_roll.STL',
+    'left_hip_yaw': 'c_collision_left_hip_yaw.STL',
+    'left_knee_pitch': 'c_collision_left_knee_pitch.STL',
+    'left_shank_yaw': 'c_collision_left_shank_yaw.STL',
+    'left_ankle_pitch': 'c_left_ankle_pitch.STL',
+    'left_ankle_roll': 'c_left_ankle_roll.STL',
+    'right_hip_pitch': 'c_right_hip_pitch.STL',
+    'right_hip_roll': 'c_collision_right_hip_roll.STL',
+    'right_hip_yaw': 'c_collision_right_hip_yaw.STL',
+    'right_knee_pitch': 'c_collision_right_knee_pitch.STL',
+    'right_shank_yaw': 'c_collision_right_shank_yaw.STL',
+    'right_ankle_pitch': 'c_right_ankle_pitch.STL',
+    'right_ankle_roll': 'c_right_ankle_roll.STL',
+}
+
+# (parent_body, child_body_for_pose, mesh_file); None child_body_for_pose uses explicit pose
+SELF_COLLISION_HOUSINGS = [
+    ('waist_roll', 'left_scapula_yaw', 'c_collision_left_scapula_yaw_R48.STL', None),
+    ('waist_roll', 'right_scapula_yaw', 'c_collision_right_scapula_yaw_R48.STL', None),
+    ('left_scapula_roll', 'left_shoulder_pitch', 'c_collision_left_shoulder_pitch_R58.STL', None),
+    ('left_shoulder_pitch', 'left_shoulder_roll', 'c_collision_left_shoulder_roll_R58.STL', None),
+    ('left_shoulder_roll', 'left_shoulder_yaw', 'c_collision_left_shoulder_yaw_R48.STL', None),
+    ('left_shoulder_yaw', 'left_elbow_pitch', 'c_collision_left_elbow_pitch_R48.STL', None),
+    ('left_elbow_pitch', 'left_forearm_yaw', 'c_collision_left_forearm_yaw_R48.STL', None),
+    ('right_scapula_roll', 'right_shoulder_pitch', 'c_collision_right_shoulder_pitch_R58.STL', None),
+    ('right_shoulder_pitch', 'right_shoulder_roll', 'c_collision_right_shoulder_roll_R58.STL', None),
+    ('right_shoulder_roll', 'right_shoulder_yaw', 'c_collision_right_shoulder_yaw_R48.STL', None),
+    ('right_shoulder_yaw', 'right_elbow_pitch', 'c_collision_right_elbow_pitch_R48.STL', None),
+    ('right_elbow_pitch', 'right_forearm_yaw', 'c_collision_right_forearm_yaw_R48.STL', None),
+    ('Base_link', None, 'c_collision_waist_yaw_R58.STL', (
+        '-0.0043198693179118 0 0.0127297748321935',
+        '-0.1182275133029679 -0.6971529639169547 0.6971529639169571 0.1182275133029684',
+    )),
+    ('pelvis_pitch', 'left_hip_pitch', 'c_collision_left_hip_pitch_R58.STL', None),
+    ('pelvis_pitch', 'right_hip_pitch', 'c_collision_right_hip_pitch_R58.STL', None),
+    ('left_hip_roll', 'left_hip_yaw', 'c_collision_left_hip_yaw_R58.STL', None),
+    ('left_hip_yaw', 'left_knee_pitch', 'c_collision_left_knee_pitch_R48.STL', None),
+    ('left_knee_pitch', 'left_shank_yaw', 'c_collision_left_shank_yaw_R48.STL', None),
+    ('left_shank_yaw', 'left_ankle_pitch', 'c_collision_left_ankle_pitch_R48.STL', None),
+    ('right_hip_roll', 'right_hip_yaw', 'c_collision_right_hip_yaw_R58.STL', None),
+    ('right_hip_yaw', 'right_knee_pitch', 'c_collision_right_knee_pitch_R48.STL', None),
+    ('right_knee_pitch', 'right_shank_yaw', 'c_collision_right_shank_yaw_R48.STL', None),
+    ('right_shank_yaw', 'right_ankle_pitch', 'c_collision_right_ankle_pitch_R48.STL', None),
+]
+
+SELF_COLLISION_EXCLUDES = [
+    ('Base_link', 'pelvis_pitch'),
+    ('left_forearm_yaw', 'left_wrist_roll'),
+    ('left_hip_roll', 'pelvis_pitch'),
+    ('left_scapula_roll', 'waist_roll'),
+    ('pelvis_pitch', 'right_hip_roll'),
+    ('pelvis_pitch', 'waist_yaw'),
+    ('right_forearm_yaw', 'right_wrist_roll'),
+    ('right_scapula_roll', 'waist_roll'),
+    ('waist_roll', 'waist_yaw'),
+    ('waist_roll', 'waist_pitch'),
+    ('waist_roll', 'left_scapula_yaw'),
+    ('waist_roll', 'right_scapula_yaw'),
+]
+
+
+def _inject_self_collision(torque_root: ET.Element) -> None:
+    assets = torque_root.find('asset')
+    body_map = {b.get('name'): b for b in torque_root.iter('body') if b.get('name')}
+    added_assets: set[str] = set()
+
+    def ensure_mesh(filename: str) -> str:
+        mesh_name = 'sc_' + Path(filename).stem
+        if mesh_name not in added_assets:
+            ET.SubElement(assets, 'mesh', name=mesh_name, file=f'mujoco/collision/self/{filename}')
+            added_assets.add(mesh_name)
+        return mesh_name
+
+    for bname, stl_file in SELF_COLLISION_PRIMARY_MESHES.items():
+        body = body_map[bname]
+        mname = ensure_mesh(stl_file)
+        ET.SubElement(
+            body, 'geom',
+            {'class': 'self_collision', 'name': f'{bname}_collision_0', 'mesh': mname, 'pos': '0 0 0', 'quat': '1 0 0 0'},
+        )
+
+    housing_idx: dict[str, int] = defaultdict(int)
+    for parent_name, child_name, stl_file, explicit_pose in SELF_COLLISION_HOUSINGS:
+        parent_body = body_map[parent_name]
+        if explicit_pose is not None:
+            pos_str, quat_str = explicit_pose
+        else:
+            child_body = body_map[child_name]
+            pos_str = child_body.get('pos', '0 0 0')
+            quat_str = child_body.get('quat', '1 0 0 0')
+        housing_idx[parent_name] += 1
+        mname = ensure_mesh(stl_file)
+        ET.SubElement(
+            parent_body, 'geom',
+            {
+                'class': 'self_collision',
+                'name': f'{parent_name}_collision_{housing_idx[parent_name]}',
+                'mesh': mname,
+                'pos': pos_str,
+                'quat': quat_str,
+            },
+        )
+
+    contact_el = ET.Element('contact')
+    for b1, b2 in SELF_COLLISION_EXCLUDES:
+        ET.SubElement(contact_el, 'exclude', body1=b1, body2=b2)
+    actuator_el = torque_root.find('actuator')
+    torque_children = list(torque_root)
+    idx = torque_children.index(actuator_el) if actuator_el is not None else len(torque_children)
+    torque_root.insert(idx, contact_el)
 
 
 def numbers(values) -> str:
@@ -218,6 +356,9 @@ def add_visual_and_inertia(body_el, link_el, assets, added_meshes: set[str]):
                       rgba='0.82 0.85 0.88 1', **pose_attributes(pos, rot))
 
 
+REVERSED_DIFF_LINKS = {'waist': ('waist_yaw', 'waist_roll')}
+
+
 def align_module_to_urdf(name: str, group: dict, urdf_joints: dict, frames: dict):
     path = MODEL / f'mujoco/{name}_differential.xml'
     module_xml = ET.parse(path).getroot()
@@ -225,8 +366,11 @@ def align_module_to_urdf(name: str, group: dict, urdf_joints: dict, frames: dict
     mod_data = mujoco.MjData(mod_model)
     mujoco.mj_forward(mod_model, mod_data)
 
-    ref_link = urdf_joints[group['joints'][0]].find('parent').get('link')
-    out_link = urdf_joints[group['joints'][-1]].find('child').get('link')
+    if name in REVERSED_DIFF_LINKS:
+        ref_link, out_link = REVERSED_DIFF_LINKS[name]
+    else:
+        ref_link = urdf_joints[group['joints'][0]].find('parent').get('link')
+        out_link = urdf_joints[group['joints'][-1]].find('child').get('link')
     ref_pos, ref_rot = frames[ref_link]
     out_pos, out_rot = frames[out_link]
 
@@ -504,10 +648,11 @@ def build():
     ET.SubElement(root, 'option', timestep='0.002', gravity='0 0 -9.81', integrator='implicitfast')
     custom = ET.SubElement(root, 'custom')
     ET.SubElement(custom, 'text', name='robot_sim_control_mode', data='viewer_position')
-    ET.SubElement(root, 'statistic', center='0 0 -0.25', extent='1.42')
+    ET.SubElement(root, 'statistic', center='0 0 0.85', extent='1.42')
     ET.SubElement(ET.SubElement(root, 'visual'), 'global', azimuth='120', elevation='-14')
     defaults = ET.SubElement(root, 'default')
-    ET.SubElement(defaults, 'joint', type='hinge', damping='0.1', armature='0.01')
+    ET.SubElement(defaults, 'joint', type='hinge', damping='0.1', armature='0.01',
+                  solreflimit='0.004 1', solimplimit='0.99 0.999 0.001')
     ET.SubElement(defaults, 'geom', contype='0', conaffinity='0', density='850')
     ET.SubElement(defaults, 'site', size='0.003', group='2')
     ET.SubElement(defaults, 'equality', solref='0.006 1', solimp='0.999 0.9999 0.001')
@@ -519,10 +664,22 @@ def build():
     ET.SubElement(world, 'light', pos='0 -1 0.8', dir='0 0.55 -1')
 
     added_meshes: set[str] = set()
-    bodies = {'Base_link': ET.SubElement(world, 'body', name='Base_link')}
-    frames = {'Base_link': (np.zeros(3), Rotation.identity())}
+    all_children = {j.find('child').get('link') for j in joints.values()}
+    root_candidates = [l for l in links if l not in all_children]
+    assert len(root_candidates) == 1, f'Expected single root link, got {root_candidates}'
+    root_link = root_candidates[0]
+    root_pos, root_rot = np.zeros(3), Rotation.identity()
+    if root_link == 'world' and len(children['world']) == 1 and children['world'][0].get('type') == 'fixed':
+        rj = children['world'][0]
+        root_link = rj.find('child').get('link')
+        root_pos, root_rot = parse_origin(rj.find('origin'))
+
+    bodies = {root_link: ET.SubElement(world, 'body', name=root_link, **pose_attributes(root_pos, root_rot))}
+    frames = {root_link: (root_pos, root_rot)}
 
     def add_children(parent: str):
+        if links[parent].find('inertial') is None:
+            ET.SubElement(bodies[parent], 'inertial', pos='0 0 0', mass='1e-6', diaginertia='1e-9 1e-9 1e-9')
         add_visual_and_inertia(bodies[parent], links[parent], assets, added_meshes)
         p_pos, p_rot = frames[parent]
         for j in children[parent]:
@@ -531,15 +688,16 @@ def build():
             pos, rot = parse_origin(j.find('origin'))
             frames[child] = (p_pos + p_rot.apply(pos), p_rot * rot)
             body = ET.SubElement(bodies[parent], 'body', name=child, **pose_attributes(pos, rot))
-            lo, hi = _joint_bounds(limits_raw[jn])
-            if lo == hi:
-                lo, hi = -LOCKED_SOLVER_RANGE, LOCKED_SOLVER_RANGE
-            ET.SubElement(body, 'joint', name=jn, axis=j.find('axis').get('xyz'),
-                          limited='true', range=numbers((lo, hi)))
+            if j.get('type') != 'fixed':
+                lo, hi = _joint_bounds(limits_raw[jn])
+                if lo == hi:
+                    lo, hi = -LOCKED_SOLVER_RANGE, LOCKED_SOLVER_RANGE
+                ET.SubElement(body, 'joint', name=jn, axis=j.find('axis').get('xyz'),
+                              limited='true', range=numbers((lo, hi)))
             bodies[child] = body
             add_children(child)
 
-    add_children('Base_link')
+    add_children(root_link)
 
     tendons = ET.SubElement(root, 'tendon')
     equalities = ET.SubElement(root, 'equality')
@@ -712,11 +870,13 @@ def build():
                 flanges[ctrl_name] = f'{name}_{side}_rod' if name in ('waist', 'hips') else f'{name}_flange_{side}_rod'
         controls[group['motor_numbers'][0]] = g_controls
 
+    controlled_joints = [jn for jn, j in joints.items() if j.get('type') != 'fixed']
     ET.SubElement(custom, 'text', name='robot_sim_joint_position', data=json.dumps({
         'model': MODEL.name,
-        'joints': list(joints),
+        'joints': controlled_joints,
         'flanges': flanges,
-        'joint_limits': {name: list(_joint_bounds(limits_raw[name])) for name in joints},
+        'joint_limits': {name: list(_joint_bounds(limits_raw[name])) for name in controlled_joints},
+        'coupled_limits': limits_doc.get('coupled_limits', {}),
     }, separators=(',', ':')))
 
     actuators = ET.SubElement(root, 'actuator')
@@ -727,11 +887,15 @@ def build():
                 lo, hi = _joint_bounds(limits_raw[jn])
                 if lo == hi:
                     lo, hi = -LOCKED_SOLVER_RANGE, LOCKED_SOLVER_RANGE
+            elif jn in flange_limits:
+                lo, hi = _joint_bounds(flange_limits[jn])
             else:
                 lo, hi = -1.5708, 1.5708
             ET.SubElement(actuators, 'position', **ctrl, ctrlrange=numbers((lo, hi)))
 
-    ET.SubElement(ET.SubElement(root, 'keyframe'), 'key', name='Neutral')
+    keyframe_el = ET.SubElement(root, 'keyframe')
+    ET.SubElement(keyframe_el, 'key', name='Neutral')
+    ET.SubElement(keyframe_el, 'key', name='Standing')
     ET.indent(root, space='  ')
 
     # Compile & verify closed-loop closure + stepping stability
@@ -802,6 +966,26 @@ def build():
         pos_def = torque_defaults.find('position')
         if pos_def is not None:
             torque_defaults.remove(pos_def)
+        ET.SubElement(
+            torque_defaults,
+            'default',
+            {'class': 'self_collision'},
+        ).append(
+            ET.Element(
+                'geom',
+                type='mesh',
+                contype='2',
+                conaffinity='2',
+                group='3',
+                rgba='0.25 0.65 0.85 0',
+                density='0',
+                friction='0.9 0.01 0.001',
+                solref='0.02 1',
+                solimp='0.85 0.95 0.001',
+            )
+        )
+
+    _inject_self_collision(torque_root)
 
     passive_diff_joints = {
         jn for mapping in DIFF_TO_URDF_JOINTS.values() for jn in mapping.values()
@@ -845,12 +1029,27 @@ def build():
     t_model = mujoco.MjModel.from_xml_string(ET.tostring(compiled_torque, encoding='unicode'))
     assert t_model.nu == 37, f'Expected 37 torque actuators, got {t_model.nu}'
     assert t_model.neq == 10, f'Expected 10 connect constraints, got {t_model.neq}'
+    assert not any(t_model.geom_type[i] == mujoco.mjtGeom.mjGEOM_PLANE for i in range(t_model.ngeom)), (
+        'Torque MJCF must not contain a floor plane'
+    )
     for jn, (tmpl_name, damping, frictionloss, peak_torque) in motor_driven_specs.items():
         dof = int(t_model.jnt_dofadr[t_model.joint(jn).id])
         assert np.isclose(t_model.dof_damping[dof], damping), f'{jn} damping mismatch'
         assert np.isclose(t_model.dof_frictionloss[dof], frictionloss), f'{jn} frictionloss mismatch'
 
     t_data = mujoco.MjData(t_model)
+    mujoco.mj_forward(t_model, t_data)
+    if t_data.ncon != 0:
+        pairs = [
+            (
+                t_model.geom(t_data.contact[k].geom1).name,
+                t_model.geom(t_data.contact[k].geom2).name,
+                float(t_data.contact[k].dist),
+            )
+            for k in range(t_data.ncon)
+        ]
+        raise AssertionError(f'Torque MJCF has unexpected q=0 contacts: {pairs}')
+
     act_dofs = t_model.jnt_dofadr[t_model.actuator_trnid[:, 0]]
     act_qpos = t_model.jnt_qposadr[t_model.actuator_trnid[:, 0]]
     act_ranges = t_model.actuator_ctrlrange
@@ -859,21 +1058,33 @@ def build():
         t_data.ctrl[:] = np.clip(tau, act_ranges[:, 0], act_ranges[:, 1])
         mujoco.mj_step(t_model, t_data)
     assert np.all(np.isfinite(t_data.qpos)) and np.all(np.isfinite(t_data.qvel)), 'Torque sim produced NaN/Inf'
+    assert t_data.ncon == 0, f'Torque PD hold produced unexpected contacts: ncon={t_data.ncon}'
     t_err = max(
         float(np.linalg.norm(t_data.site_xpos[t_model.eq_obj1id[i]] - t_data.site_xpos[t_model.eq_obj2id[i]]))
         for i in range(t_model.neq)
     )
     assert t_err < 1e-3, f'Torque sim closure error too large: {t_err}'
-    print(f'Torque MJCF compiled & 200-step PD hold OK: nu={t_model.nu}, neq={t_model.neq}, max_closure_err={t_err:.2e} m')
+
+    # Verify active self-collision blocks inward arm penetration against torso
+    sc_data = mujoco.MjData(t_model)
+    l_sh_roll_idx = int(t_model.joint('left_shoulder_roll').qposadr[0])
+    sc_data.qpos[l_sh_roll_idx] = -1.2
+    mujoco.mj_forward(t_model, sc_data)
+    if sc_data.ncon == 0:
+        l_sh_pitch_idx = int(t_model.joint('left_shoulder_pitch').qposadr[0])
+        sc_data.qpos[l_sh_pitch_idx] = 0.5
+        mujoco.mj_forward(t_model, sc_data)
+    assert sc_data.ncon > 0, 'Self-collision test pose produced zero contacts'
+    print(f'Torque MJCF compiled & 200-step PD hold OK: nu={t_model.nu}, neq={t_model.neq}, max_closure_err={t_err:.2e} m, self_col_ncon={sc_data.ncon}')
     OUT_TORQUE.write_text(ET.tostring(torque_root, encoding='unicode') + '\n', encoding='utf-8')
 
     # Write standalone URDF and standing URDF (lifted so lowest foot vertex sits on Z=0)
     import build_mujoco_model as shared
     limits_dict = {
-        'joint_limits': {jn: dict(zip(('lower', 'upper'), _joint_bounds(limits_raw[jn]))) for jn in joints}
+        'joint_limits': {jn: dict(zip(('lower', 'upper'), _joint_bounds(limits_raw[jn]))) for jn in controlled_joints}
     }
     shared.STANDALONE = OUT_STANDALONE
-    shared.write_standalone_urdf(root, joints, limits_dict)
+    shared.write_standalone_urdf(root, controlled_joints, limits_dict)
     _write_standing_urdf(SOURCE_URDF, frames, OUT_STANDING)
     print(f'Wrote {OUT_MJCF}, {OUT_TORQUE}, {OUT_STANDALONE}, {OUT_STANDING}')
     return 0
@@ -905,13 +1116,22 @@ def _write_standing_urdf(source_urdf: Path, frames: dict, out_path: Path) -> Non
             min_z = min(min_z, float(pts_w[:, 2].min()))
     lift_z = -min_z if math.isfinite(min_z) else 0.0
 
-    world_link = ET.Element('link', name='world')
-    world_joint = ET.Element('joint', name='world_to_base', type='fixed')
-    ET.SubElement(world_joint, 'parent', link='world')
-    ET.SubElement(world_joint, 'child', link='Base_link')
-    ET.SubElement(world_joint, 'origin', xyz=f'0 0 {lift_z:.6f}', rpy='0 0 0')
-    urdf_root.insert(0, world_joint)
-    urdf_root.insert(0, world_link)
+    if urdf_root.find("link[@name='world']") is not None:
+        if abs(lift_z) > 1e-6:
+            for joint in urdf_root.findall('joint'):
+                if joint.get('type') == 'fixed' and joint.find('parent').get('link') == 'world':
+                    origin = joint.find('origin')
+                    xyz = np.fromstring(origin.get('xyz', '0 0 0'), sep=' ')
+                    xyz[2] += lift_z
+                    origin.set('xyz', numbers(xyz))
+    else:
+        world_link = ET.Element('link', name='world')
+        world_joint = ET.Element('joint', name='world_to_base', type='fixed')
+        ET.SubElement(world_joint, 'parent', link='world')
+        ET.SubElement(world_joint, 'child', link='Base_link')
+        ET.SubElement(world_joint, 'origin', xyz=f'0 0 {lift_z:.6f}', rpy='0 0 0')
+        urdf_root.insert(0, world_joint)
+        urdf_root.insert(0, world_link)
     ET.indent(urdf_root, space='  ')
     out_path.write_text(ET.tostring(urdf_root, encoding='unicode') + '\n', encoding='utf-8')
 

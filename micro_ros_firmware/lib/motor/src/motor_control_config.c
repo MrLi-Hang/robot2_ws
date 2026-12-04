@@ -119,11 +119,11 @@ static void finish_identity_read(motor_control_context_t *ctx,
 // 缺记录槽不比对，方向槽除外；方向易失，必须有有效基线。结论仅报告。
 
 // 返回不一致槽位位图（1u << slot）；DEV_INIT 事件与参数视图共用。
-uint8_t motor_control_dev_mismatch_mask(const motor_control_entry_t *entry) {
-  uint8_t mask = 0U;
+uint16_t motor_control_dev_mismatch_mask(const motor_control_entry_t *entry) {
+  uint16_t mask = 0U;
   // 方向易失；缺基线或基线非法即方向未知，不得猜为 CW。
-  const uint8_t dir_bit =
-      (uint8_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_DIRECTION);
+  const uint16_t dir_bit =
+      (uint16_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_DIRECTION);
   if ((entry->record_raw_present & dir_bit) == 0U ||
       entry->record_raw[MOTOR_PROTOCOL_PARAM_SLOT_DIRECTION] > 1U) {
     mask |= dir_bit;
@@ -132,7 +132,7 @@ uint8_t motor_control_dev_mismatch_mask(const motor_control_entry_t *entry) {
     return mask; // 无记录：除方向基线外没有别的可比项
   }
   for (uint8_t slot = 0U; slot < MOTOR_PROTOCOL_PARAM_SLOT_COUNT; ++slot) {
-    const uint8_t bit = (uint8_t)(1U << slot);
+    const uint16_t bit = (uint16_t)(1U << slot);
     if ((entry->record_raw_present & bit) == 0U) {
       continue; // 记录里没写过这项：不构成不一致
     }
@@ -243,33 +243,37 @@ static void update_shadow_from_read(motor_control_entry_t *entry) {
 
 // 写核验成功后同步内存记录的 raw/SI 并置脏；设备与 W25 落盘由 SAVE 触发。
 static void update_record_after_write(motor_control_entry_t *entry) {
-  const uint8_t pos_min_bit =
-      (uint8_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_POS_MIN);
-  const uint8_t pos_max_bit =
-      (uint8_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_POS_MAX);
+  const uint16_t pos_min_bit =
+      (uint16_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_POS_MIN);
+  const uint16_t pos_max_bit =
+      (uint16_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_POS_MAX);
   // 本次事务实际写到的槽位（只写这些：REFRESH 的只读槽在 tx_write_raw 里恒为
   // 0，按 record_raw_present 全量刷会把它们抹成 0）。
-  uint8_t written_mask = 0U;
+  uint16_t written_mask = 0U;
   switch (entry->tx_kind) {
   case MOTOR_PROTOCOL_CONFIG_SET_POSITION_LIMITS:
-    written_mask = (uint8_t)(pos_min_bit | pos_max_bit);
+    written_mask = (uint16_t)(pos_min_bit | pos_max_bit);
     break;
   case MOTOR_PROTOCOL_CONFIG_SET_VELOCITY_LIMIT:
-    written_mask = (uint8_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_VEL_MAX);
+    written_mask = (uint16_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_VEL_MAX);
     break;
   case MOTOR_PROTOCOL_CONFIG_SET_TORQUE_LIMIT:
-    written_mask = (uint8_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_TORQUE_MAX);
+    written_mask = (uint16_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_TORQUE_MAX);
     break;
   case MOTOR_PROTOCOL_CONFIG_SET_SAFETY_PROTECT:
     // 保护开关核验成功后，新原值同时成为后续比对基线。
-    written_mask = (uint8_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_SAFETY);
+    written_mask = (uint16_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_SAFETY);
     break;
   case MOTOR_PROTOCOL_CONFIG_SET_T_MAX:
-    written_mask = (uint8_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_T_MAX); break;
+    written_mask = (uint16_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_T_MAX); break;
   case MOTOR_PROTOCOL_CONFIG_SET_NODE_ID:
-    written_mask = (uint8_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_NODE_ID); break;
+    written_mask = (uint16_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_NODE_ID); break;
+  case MOTOR_PROTOCOL_CONFIG_SET_KP_MAX:
+    written_mask = (uint16_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX); break;
+  case MOTOR_PROTOCOL_CONFIG_SET_KD_MAX:
+    written_mask = (uint16_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_KD_MAX); break;
   case MOTOR_PROTOCOL_CONFIG_SET_DIRECTION:
-    written_mask = (uint8_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_DIRECTION);
+    written_mask = (uint16_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_DIRECTION);
     break;
   default:
     return;
@@ -277,7 +281,7 @@ static void update_record_after_write(motor_control_entry_t *entry) {
   // 置存在位前比较原值；已有且相同不置脏，首次建立基线仍算变化。
   bool changed = false;
   for (uint8_t slot = 0U; slot < MOTOR_PROTOCOL_PARAM_SLOT_COUNT; ++slot) {
-    const uint8_t bit = (uint8_t)(1U << slot);
+    const uint16_t bit = (uint16_t)(1U << slot);
     if ((written_mask & bit) == 0U) {
       continue;
     }
@@ -289,7 +293,7 @@ static void update_record_after_write(motor_control_entry_t *entry) {
   entry->record_raw_present |= written_mask;
   entry->dev_raw_present |= written_mask;
   for (uint8_t slot = 0U; slot < MOTOR_PROTOCOL_PARAM_SLOT_COUNT; ++slot) {
-    const uint8_t bit = (uint8_t)(1U << slot);
+    const uint16_t bit = (uint16_t)(1U << slot);
     if ((written_mask & bit) == 0U) {
       continue;
     }
@@ -315,6 +319,8 @@ static void update_record_after_write(motor_control_entry_t *entry) {
     case MOTOR_PROTOCOL_PARAM_SLOT_DIRECTION:
     case MOTOR_PROTOCOL_PARAM_SLOT_T_MAX:
     case MOTOR_PROTOCOL_PARAM_SLOT_NODE_ID:
+    case MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX:
+    case MOTOR_PROTOCOL_PARAM_SLOT_KD_MAX:
       si = (float)entry->tx_write_raw[slot];
       break;
     default:
@@ -428,8 +434,17 @@ void motor_control_finish_tx(motor_control_context_t *ctx,
   }
   // 驱动板保存只覆盖厂家四槽，不代表 MCU 参数记录已写入 W25；脏位由
   // 真正完成记录落盘的上层流程清除，不能在这里一并清空。
-  if (entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_T_MAX && result != MOTOR_PROTOCOL_CONFIG_OK) {
-    entry->dev_raw_present &= (uint8_t)~(1U << MOTOR_PROTOCOL_PARAM_SLOT_T_MAX);
+  if ((entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_T_MAX ||
+       entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_KP_MAX ||
+       entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_KD_MAX) &&
+      result != MOTOR_PROTOCOL_CONFIG_OK) {
+    const uint8_t fail_slot =
+        entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_T_MAX
+            ? MOTOR_PROTOCOL_PARAM_SLOT_T_MAX
+            : entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_KP_MAX
+                ? MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX
+                : MOTOR_PROTOCOL_PARAM_SLOT_KD_MAX;
+    entry->dev_raw_present &= (uint16_t)~(1U << fail_slot);
     entry->profile = NULL;
     entry->identity_read_done = false;
     entry->lifecycle = MOTOR_CONTROL_LIFECYCLE_IDENTIFYING;
@@ -473,9 +488,10 @@ void motor_control_abort_tx(motor_control_context_t *ctx,
 // 事务成功收尾：无确认手段的协议不得谎报 OK（ARD §20.5 / 禁止项 9）。
 // 例外是读事务：确认就是设备回帧本身，与"写阶段无读回对象"判据无关。
 static void finish_tx_success(motor_control_context_t *ctx,
-    motor_control_entry_t *entry, uint32_t now_ms) {
+    motor_control_entry_t *entry, uint32_t now_ms, bool response_confirmed) {
   const bool confirmed =
       entry->tx_kind == MOTOR_PROTOCOL_CONFIG_READ_IDENTITY ||
+      (entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_ZERO && response_confirmed) ||
       entry->adapter == NULL || !entry->adapter->config_verify_required;
   const uint16_t result = confirmed ? (uint16_t)MOTOR_PROTOCOL_CONFIG_OK
                                     : (uint16_t)MOTOR_PROTOCOL_CONFIG_UNCONFIRMED;
@@ -693,7 +709,7 @@ void motor_control_config_step(motor_control_context_t *ctx, uint32_t now_ms) {
     entry->tx_retries = 0U;
     if (entry->tx_stage >= adapter->config_stage_count(entry->profile,
         &entry->tx_request)) {
-      finish_tx_success(ctx, entry, now_ms);
+      finish_tx_success(ctx, entry, now_ms, false);
     }
   }
 }
@@ -753,7 +769,7 @@ bool motor_control_config_on_frame(motor_control_context_t *ctx,
           &entry->refresh_stages[entry->refresh_count - 1U];
       entry->dev_raw[info.param_slot] = stage_payload->raw;
       entry->dev_si[info.param_slot] = stage_payload->value_si;
-      entry->refresh_slots |= (uint8_t)(1U << info.param_slot);
+      entry->refresh_slots |= (uint16_t)(1U << info.param_slot);
     } else if (info.param_raw_valid &&
         info.param_slot < MOTOR_PROTOCOL_PARAM_SLOT_COUNT) {
       // 写阶段：登记本事务实际编码出的设备端原值（成功收尾时同步记录）。
@@ -767,12 +783,12 @@ bool motor_control_config_on_frame(motor_control_context_t *ctx,
     entry->tx_awaiting = false;
     if (entry->tx_stage >=
         adapter->config_stage_count(entry->profile, &entry->tx_request)) {
-      finish_tx_success(ctx, entry, frame->rx_tick_ms);
+      finish_tx_success(ctx, entry, frame->rx_tick_ms, true);
     }
     return true;
   case MOTOR_PROTOCOL_STAGE_COMPLETE:
     // 设备提前给出终态（分段传输末段）：剩余阶段不再发送。
-    finish_tx_success(ctx, entry, frame->rx_tick_ms);
+    finish_tx_success(ctx, entry, frame->rx_tick_ms, true);
     return true;
   case MOTOR_PROTOCOL_STAGE_IGNORE:
     // 非事务应答（同节点周期上报等）：不消费本帧，不计重试——调用方仍会
@@ -911,7 +927,10 @@ static bool driver_device_config_allowed(const motor_control_context_t *ctx,
 static bool driver_device_config_tx(const motor_control_entry_t *entry) {
   return entry->tx_active &&
       (entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_DIRECTION ||
-      entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SAVE_DEVICE_FLASH);
+      entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SAVE_DEVICE_FLASH ||
+      entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_T_MAX ||
+      entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_KP_MAX ||
+      entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_KD_MAX);
 }
 
 static bool reject_invalid(motor_control_context_t *ctx,
@@ -981,7 +1000,10 @@ bool motor_control_apply_policy_entry(motor_control_context_t *ctx,
     return reject_busy(ctx, entry, request, now_ms);
   }
   if (!isfinite(request->kp) || !isfinite(request->kd) ||
-      request->kp < 0.0f || request->kd < 0.0f) {
+      request->kp < 0.0f || request->kd < 0.0f ||
+      !isfinite(request->max_spring_torque_nm) ||
+      (request->max_spring_torque_nm < 0.0f &&
+       request->max_spring_torque_nm != MOTOR_CONTROL_SPRING_TORQUE_KEEP)) {
     return reject_invalid(ctx, entry, request, now_ms);
   }
   if (request->enable && !entry->policy_enable &&
@@ -1002,6 +1024,9 @@ bool motor_control_apply_policy_entry(motor_control_context_t *ctx,
   entry->kd =
       request->kd > entry->profile->kd_max ? entry->profile->kd_max : request->kd;
   entry->has_kp_kd = true;
+  if (request->max_spring_torque_nm >= 0.0f) {
+    entry->max_spring_torque_nm = request->max_spring_torque_nm;
+  }
   entry->policy_generation = request->policy_generation;
   if (request->enable) {
     entry->policy_enable = true;
@@ -1049,11 +1074,20 @@ bool motor_control_submit_config(motor_control_context_t *ctx,
 
   switch (request->kind) {
   case MOTOR_PROTOCOL_CONFIG_SET_DIRECTION:
-  case MOTOR_PROTOCOL_CONFIG_SAVE_DEVICE_FLASH: {
+  case MOTOR_PROTOCOL_CONFIG_SAVE_DEVICE_FLASH:
+  case MOTOR_PROTOCOL_CONFIG_SET_T_MAX:
+  case MOTOR_PROTOCOL_CONFIG_SET_KP_MAX:
+  case MOTOR_PROTOCOL_CONFIG_SET_KD_MAX: {
     const bool value_ok =
         request->kind == MOTOR_PROTOCOL_CONFIG_SET_DIRECTION
             ? request->direction_raw <= 1U
-            : request->save_slots == MOTOR_PROTOCOL_PARAM_SAVE_SLOTS_MASK;
+            : request->kind == MOTOR_PROTOCOL_CONFIG_SAVE_DEVICE_FLASH
+                ? request->save_slots == MOTOR_PROTOCOL_PARAM_SAVE_SLOTS_MASK
+                : request->kind == MOTOR_PROTOCOL_CONFIG_SET_T_MAX
+                    ? (request->t_max_raw > 0U && request->t_max_raw <= 16777215U)
+                    : request->kind == MOTOR_PROTOCOL_CONFIG_SET_KP_MAX
+                        ? (request->kp_max_raw > 0U && request->kp_max_raw <= 16777215U)
+                        : (request->kd_max_raw > 0U && request->kd_max_raw <= 16777215U);
     if (!value_ok) {
       return reject_invalid(ctx, entry, request, now_ms);
     }

@@ -1,9 +1,57 @@
 import { store } from './store';
 import { describeMotorState } from './motor_state';
 
+export const SPRING_TORQUE_KEEP = -1;
+export const SPRING_TORQUE_UNLIMITED = 0;
+
+function readSpringCap(state: any, id: number): number {
+  const raw = Number(state.springTorqueLimits?.get(id) ?? 0);
+  return Number.isFinite(raw) && raw > 0 ? raw : SPRING_TORQUE_UNLIMITED;
+}
+
 export function isUnprotected(id: number): boolean {
   const protect = Number(store.paramCache.get(id)?.pick?.limit_protect);
   return Number.isFinite(protect) && protect === 0;
+}
+
+function disabledMotorIds(state: any, model: string): Set<number> {
+  const out = new Set<number>();
+  if (state.modelTransmissions?.model === model) {
+    for (const id of state.modelTransmissions.disabled_motor_ids || []) {
+      const n = Number(id);
+      if (Number.isInteger(n)) out.add(n);
+    }
+    for (const group of state.modelTransmissions.groups || []) {
+      if (group?.disabled !== true) continue;
+      for (const motor of group.motors || []) {
+        const n = Number(motor?.id);
+        if (Number.isInteger(n)) out.add(n);
+      }
+    }
+  }
+  const runtime = state.transmissionStatus?.data;
+  if (runtime?.model === model) {
+    for (const id of runtime.disabled_motor_ids || []) {
+      const n = Number(id);
+      if (Number.isInteger(n)) out.add(n);
+    }
+  }
+  return out;
+}
+
+function resolvePolicyGains(state: any, model: string, id: number) {
+  const runtime = state.transmissionStatus;
+  const runtimeDefaults = runtime?.data?.model === model && Object.hasOwn(runtime.data, 'policy_defaults');
+  if (!runtimeDefaults) return state.modelTransmissions?.policy_defaults?.[id];
+  if (Array.isArray(runtime.data.control_groups)) {
+    const runtimeIds = new Set<number>(
+      runtime.data.control_groups.flatMap((g: any) => (g?.motors || []).map((m: any) => Number(m?.id))),
+    );
+    if (!runtimeIds.has(id)) {
+      return runtime.data.policy_defaults?.[id] ?? state.modelTransmissions?.policy_defaults?.[id];
+    }
+  }
+  return runtime.data.policy_defaults?.[id];
 }
 
 export function jointPolicyTargets(state: any, model: string, enabled: boolean, now = Date.now()) {
@@ -21,10 +69,18 @@ export function jointPolicyTargets(state: any, model: string, enabled: boolean, 
   if (mapped.some(id => !Number.isInteger(id) || id < 1 || id > 64)) {
     throw new Error('模型电机 ID 无效');
   }
-  // 使能按在线电机生成；失能覆盖已发现或曾请求使能的电机，允许掉线后撤权。
-  const ids = mapped.filter(id => enabled ? describeMotorState(state, id, now).online
-    : state.motors.has(id) || state.controlStates?.byId.has(id) || state.policy?.get(id)?.enabled)
-    .sort((a, b) => a - b);
+  const disabledIds = disabledMotorIds(state, model);
+  // 使能按在线电机生成（跳过配置关闭的电机）；失能覆盖已发现或曾请求使能的电机，允许掉线后撤权。
+  const ids = mapped.filter(id => {
+    if (enabled) {
+      return !disabledIds.has(id) && describeMotorState(state, id, now).online;
+    }
+    if (disabledIds.has(id)) {
+      return state.controlStates?.byId.get(id)?.policy_enabled === true
+        || state.policy?.get(id)?.enabled === true;
+    }
+    return state.motors.has(id) || state.controlStates?.byId.has(id) || state.policy?.get(id)?.enabled;
+  }).sort((a, b) => a - b);
   if (!ids.length) throw new Error('当前模型没有可控制的在线电机');
   if (ids.length > 48) throw new Error('单次使能策略最多支持 48 台电机');
   const runtime = state.transmissionStatus;
@@ -32,15 +88,50 @@ export function jointPolicyTargets(state: any, model: string, enabled: boolean, 
   if (enabled && runtimeDefaults && (!runtime.last || now - runtime.last < 0 || now - runtime.last > 2500)) {
     throw new Error('主机电机增益已过期');
   }
-  const defaults = runtimeDefaults ? runtime.data.policy_defaults : metadata.policy_defaults;
   return ids.map(id => {
-    if (!enabled) return { motor_id: id, enabled: false, kp: 0, kd: 0, confirm_unprotected: false };
+    if (!enabled) {
+      return {
+        motor_id: id, enabled: false, kp: 0, kd: 0,
+        confirm_unprotected: false, max_spring_torque_nm: SPRING_TORQUE_UNLIMITED,
+      };
+    }
     const actual = describeMotorState(state, id, now);
     if (!actual.online || actual.fault) throw new Error(`m${id} 离线或存在故障`);
-    const gains = defaults?.[id];
+    const gains = resolvePolicyGains(state, model, id);
     if (![gains?.kp, gains?.kd].every(value => Number.isFinite(value) && value >= 0)) {
       throw new Error(`模型缺少 m${id} 的有效增益`);
     }
-    return { motor_id: id, enabled: true, kp: gains.kp, kd: gains.kd, confirm_unprotected: false };
+    return {
+      motor_id: id, enabled: true, kp: gains.kp, kd: gains.kd,
+      confirm_unprotected: false, max_spring_torque_nm: readSpringCap(state, id),
+    };
   });
+}
+
+export function springLimitPolicyTargets(
+  state: any,
+  model: string,
+  motorIds: number[],
+  now = Date.now(),
+) {
+  if (!state.conn.connected || !motorIds.length) return [];
+  const disabledIds = disabledMotorIds(state, model);
+  const isGravity = state.commandStatus?.data?.mode === 'gravity';
+  const out: any[] = [];
+  for (const id of [...new Set(motorIds)].sort((a, b) => a - b)) {
+    if (disabledIds.has(id)) continue;
+    const view = describeMotorState(state, id, now);
+    if (!view.online || view.fault || view.policyEnabled !== true) continue;
+    const gains = resolvePolicyGains(state, model, id);
+    if (![gains?.kp, gains?.kd].every((v: any) => Number.isFinite(v) && v >= 0)) continue;
+    out.push({
+      motor_id: id,
+      enabled: true,
+      kp: isGravity ? 0 : gains.kp,
+      kd: isGravity ? gains.kd * 0.3 : gains.kd,
+      confirm_unprotected: isUnprotected(id),
+      max_spring_torque_nm: readSpringCap(state, id),
+    });
+  }
+  return out;
 }

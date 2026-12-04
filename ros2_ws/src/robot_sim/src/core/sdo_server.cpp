@@ -1,6 +1,7 @@
 #include "motor_sim/core/sdo_server.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <utility>
 
@@ -61,6 +62,12 @@ std::map<SdoObjectKey, int32_t> cerb_sdo_initial_objects(
       {{0x2650, 0x00},
        static_cast<int32_t>(motor.sdo_overrides.protection_enabled)},
       {{0x2541, 0x00}, static_cast<int32_t>(motor.sdo_overrides.direction)},
+      // 节点 ID 与 MIT 编码量程（Kp_max / Kd_max / T_max）。
+      {{0x2530, 0x00}, static_cast<int32_t>(motor.id)},
+      {{0x2544, 0x00}, static_cast<int32_t>(std::llround(motor.mit_kp_limit))},
+      {{0x2545, 0x00}, static_cast<int32_t>(std::llround(motor.mit_kd_limit))},
+      {{0x2546, 0x00},
+       static_cast<int32_t>(std::llround(motor.mit_torque_limit_nm))},
       // 负载端实际位置当前值；设零后应为 0。
       {{0x6064, 0x00}, 0},
   };
@@ -75,7 +82,7 @@ void CerbSdoServer::add_node(unsigned node_id, std::string identity,
 }
 
 bool CerbSdoServer::handle(unsigned node_id, const SdoFrame &request,
-                           SdoFrame &response) {
+                           SdoFrame &response, SdoWriteEvent *written) {
   const auto found = nodes_.find(node_id);
   if (found == nodes_.end()) {
     return false;
@@ -88,6 +95,19 @@ bool CerbSdoServer::handle(unsigned node_id, const SdoFrame &request,
   const SdoObjectKey key{index, sub};
 
   if (command == 0x23) {  // 4 字节快速写：存起来并回 ack
+    const int32_t value =
+        static_cast<int32_t>(little_endian_unsigned(request));
+    if (index == 0x2539U && sub == 0x00U) {
+      if (written != nullptr) {
+        *written = SdoWriteEvent{index, sub, value};
+      }
+      response = SdoFrame{};
+      response[0] = 0x60;
+      response[1] = request[1];
+      response[2] = request[2];
+      response[3] = sub;
+      return true;
+    }
     const auto object = node.objects.find(key);
     if (object == node.objects.end()) {
       put_abort(index, sub,
@@ -96,7 +116,15 @@ bool CerbSdoServer::handle(unsigned node_id, const SdoFrame &request,
                 response);
       return true;
     }
-    object->second = static_cast<int32_t>(little_endian_unsigned(request));
+    if ((index == 0x2544U || index == 0x2545U || index == 0x2546U) &&
+        sub == 0x00U && (value < 1 || value > 16777215)) {
+      put_abort(index, sub, kCerbSdoAbortValueRange, response);
+      return true;
+    }
+    object->second = value;
+    if (written != nullptr) {
+      *written = SdoWriteEvent{index, sub, value};
+    }
     response = SdoFrame{};
     response[0] = 0x60;
     response[1] = request[1];

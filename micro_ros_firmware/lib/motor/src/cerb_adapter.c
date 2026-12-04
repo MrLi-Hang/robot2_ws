@@ -48,6 +48,8 @@
 // 警告：翻向可能使位置环正反馈，使能后向远离目标的方向运动。
 #define CERB_OBJ_MOTION_DIR 0x2541U
 #define CERB_OBJ_T_MAX 0x2546U
+#define CERB_OBJ_KP_MAX 0x2544U
+#define CERB_OBJ_KD_MAX 0x2545U
 #define CERB_OBJ_NODE_ID 0x2530U
 
 // 位置限位字典范围（0x607D:01/:02 均为 -32767~32768 cnt，默认 -32767/32768）：
@@ -392,6 +394,8 @@ enum {
   CERB_VALUE_PASSTHROUGH, // 读：原值即 SI（安全开关/方向，无单位换算）
   CERB_VALUE_SAFETY_RAW,  // 写/读：0x2650:00 原值（0=保护开，1=关），不换算
   CERB_VALUE_T_MAX_RAW,
+  CERB_VALUE_KP_MAX_RAW,
+  CERB_VALUE_KD_MAX_RAW,
   CERB_VALUE_NODE_ID_RAW,
   CERB_VALUE_DIRECTION_RAW, // 写/读：0x2541:00 原值（0=CW，1=CCW），不换算
 };
@@ -450,7 +454,7 @@ static const cerb_stage_desc_t kStagesClearFault[1] = {
     0U, 0U },
 };
 
-static const cerb_stage_desc_t kStagesRefresh[8] = {
+static const cerb_stage_desc_t kStagesRefresh[10] = {
   CERB_DESC_READ(CERB_OBJ_POS_LIMIT, CERB_SUB_POS_LOWER,
       MOTOR_PROTOCOL_PARAM_SLOT_POS_MIN, CERB_VALUE_POS_LOWER),
   CERB_DESC_READ(CERB_OBJ_POS_LIMIT, CERB_SUB_POS_UPPER,
@@ -468,6 +472,10 @@ static const cerb_stage_desc_t kStagesRefresh[8] = {
       MOTOR_PROTOCOL_PARAM_SLOT_T_MAX, CERB_VALUE_PASSTHROUGH),
   CERB_DESC_READ(CERB_OBJ_NODE_ID, CERB_SUB_DEFAULT,
       MOTOR_PROTOCOL_PARAM_SLOT_NODE_ID, CERB_VALUE_PASSTHROUGH),
+  CERB_DESC_READ(CERB_OBJ_KP_MAX, CERB_SUB_DEFAULT,
+      MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX, CERB_VALUE_PASSTHROUGH),
+  CERB_DESC_READ(CERB_OBJ_KD_MAX, CERB_SUB_DEFAULT,
+      MOTOR_PROTOCOL_PARAM_SLOT_KD_MAX, CERB_VALUE_PASSTHROUGH),
 };
 
 // 保护易失：写后读回核验，不发保存码。
@@ -495,6 +503,14 @@ static const cerb_stage_desc_t kStagesNodeId[2] = {
   CERB_DESC_WRITE(CERB_OBJ_NODE_ID, 0, MOTOR_PROTOCOL_PARAM_SLOT_NODE_ID, CERB_VALUE_NODE_ID_RAW),
   CERB_DESC_READ(CERB_OBJ_NODE_ID, 0, MOTOR_PROTOCOL_PARAM_SLOT_NODE_ID, CERB_VALUE_NODE_ID_RAW),
 };
+static const cerb_stage_desc_t kStagesKpMax[2] = {
+  CERB_DESC_WRITE(CERB_OBJ_KP_MAX, 0, MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX, CERB_VALUE_KP_MAX_RAW),
+  CERB_DESC_READ(CERB_OBJ_KP_MAX, 0, MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX, CERB_VALUE_KP_MAX_RAW),
+};
+static const cerb_stage_desc_t kStagesKdMax[2] = {
+  CERB_DESC_WRITE(CERB_OBJ_KD_MAX, 0, MOTOR_PROTOCOL_PARAM_SLOT_KD_MAX, CERB_VALUE_KD_MAX_RAW),
+  CERB_DESC_READ(CERB_OBJ_KD_MAX, 0, MOTOR_PROTOCOL_PARAM_SLOT_KD_MAX, CERB_VALUE_KD_MAX_RAW),
+};
 
 // 保存按参数组（码 1）与限位组（码 4/2）执行；任一位置槽脏时保存上下限两项。
 static const cerb_stage_desc_t kStagesSavePosBoth[2] = {
@@ -517,7 +533,10 @@ static const cerb_stage_desc_t *cerb_save_table(
   const bool params =
       (request->save_slots &
       ((1U << MOTOR_PROTOCOL_PARAM_SLOT_VEL_MAX) |
-      (1U << MOTOR_PROTOCOL_PARAM_SLOT_TORQUE_MAX))) != 0U;
+      (1U << MOTOR_PROTOCOL_PARAM_SLOT_TORQUE_MAX) |
+      (1U << MOTOR_PROTOCOL_PARAM_SLOT_T_MAX) |
+      (1U << MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX) |
+      (1U << MOTOR_PROTOCOL_PARAM_SLOT_KD_MAX))) != 0U;
   const bool pos =
       (request->save_slots &
       ((1U << MOTOR_PROTOCOL_PARAM_SLOT_POS_MIN) |
@@ -578,6 +597,10 @@ static const cerb_stage_desc_t *cerb_stage_table(
     *count = 2; return kStagesTMax;
   case MOTOR_PROTOCOL_CONFIG_SET_NODE_ID:
     *count = 2; return kStagesNodeId;
+  case MOTOR_PROTOCOL_CONFIG_SET_KP_MAX:
+    *count = 2; return kStagesKpMax;
+  case MOTOR_PROTOCOL_CONFIG_SET_KD_MAX:
+    *count = 2; return kStagesKdMax;
   case MOTOR_PROTOCOL_CONFIG_SAVE_DEVICE_FLASH:
     return cerb_save_table(request, count);
   default:
@@ -621,6 +644,10 @@ static uint32_t cerb_stage_write_value(
     return request->direction_raw;
   case CERB_VALUE_T_MAX_RAW:
     return request->t_max_raw;
+  case CERB_VALUE_KP_MAX_RAW:
+    return request->kp_max_raw;
+  case CERB_VALUE_KD_MAX_RAW:
+    return request->kd_max_raw;
   case CERB_VALUE_NODE_ID_RAW:
     return request->new_node_id;
   default:
@@ -648,6 +675,8 @@ static bool cerb_refresh_raw_to_si(uint8_t slot, uint32_t raw,
         (double)motor_protocol_profile_limit_nm_per_amp(profile), raw);
     return true;
   case MOTOR_PROTOCOL_PARAM_SLOT_T_MAX:
+  case MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX:
+  case MOTOR_PROTOCOL_PARAM_SLOT_KD_MAX:
     if (raw == 0 || raw > 16777215U) return false;
     *out = (float)raw; return true;
   case MOTOR_PROTOCOL_PARAM_SLOT_NODE_ID:
@@ -937,7 +966,10 @@ static motor_protocol_stage_outcome_t cerb_config_on_response(
     return response->data[0] == CERB_SDO_SCS_WRITE_ACK ? MOTOR_PROTOCOL_STAGE_ADVANCE
         : response->data[0] == CERB_SDO_CMD_ABORT ? MOTOR_PROTOCOL_STAGE_FAIL : MOTOR_PROTOCOL_STAGE_IGNORE;
   }
-  if ((request->kind == MOTOR_PROTOCOL_CONFIG_SET_T_MAX || request->kind == MOTOR_PROTOCOL_CONFIG_SET_NODE_ID) &&
+  if ((request->kind == MOTOR_PROTOCOL_CONFIG_SET_T_MAX ||
+       request->kind == MOTOR_PROTOCOL_CONFIG_SET_KP_MAX ||
+       request->kind == MOTOR_PROTOCOL_CONFIG_SET_KD_MAX ||
+       request->kind == MOTOR_PROTOCOL_CONFIG_SET_NODE_ID) &&
       response->can_id != expected_id && !(request->kind == MOTOR_PROTOCOL_CONFIG_SET_NODE_ID &&
       stage == 0 && response->can_id == MOTOR_PROTOCOL_CERB_SDO_RESPONSE_ID_BASE + request->new_node_id))
     return MOTOR_PROTOCOL_STAGE_IGNORE;

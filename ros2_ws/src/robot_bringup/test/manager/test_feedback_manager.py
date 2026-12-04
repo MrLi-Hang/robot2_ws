@@ -663,3 +663,16 @@ def test_inherited_fastrtps_profile_converges_without_restart_loop(setup_feedbac
     manager.reconcile('arm_a', agent_running=True, motor_ids=[1], session_id=100)
     assert len([c for c in fake.commands() if c[0] == 'systemd-run']) == 1
     assert manager.status()['state'] == 'running'
+
+
+def test_disabled_groups_excludes_online_motors_from_feedback_session(setup_feedback, clock):
+    import yaml
+    manager, fake = setup_feedback
+    driver = manager.models_root / 'arm_a/config/motor_driver.yaml'
+    doc = yaml.safe_load(driver.read_text())
+    doc['motor_hardware']['disabled_groups'] = ['wrist']
+    driver.write_text(yaml.safe_dump(doc))
+    _settle(manager, clock, agent_running=True, motor_ids=[1, 2, 3], session_id=100)
+    starts = [c for c in fake.commands() if c[0] == 'systemd-run']
+    assert len(starts) == 1
+    assert 'motor_ids:=1' in starts[0]

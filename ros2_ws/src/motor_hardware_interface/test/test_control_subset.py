@@ -7,13 +7,13 @@ from motor_hardware_interface.control_subset import materialize_control_subset
 
 def test_spatial_subset_preserves_parameters_and_rejects_split_group(tmp_path):
     from ament_index_python.packages import get_package_share_directory
-    driver = Path(get_package_share_directory('robot_description')) / 'models/trial_arm_7dof/config/motor_driver.yaml'
-    original = Model.load(str(driver)).groups[0]
-    for ids in ('1', '2'):
+    driver = Path(get_package_share_directory('robot_description')) / 'models/full_body_robot/config/motor_driver.yaml'
+    original = next(g for g in Model.load(str(driver)).groups if g.actuators == ['motor_02', 'motor_03'])
+    for ids in ('2', '3'):
         with pytest.raises(ValueError):
             materialize_control_subset(str(driver), ids, tmp_path)
-    subset = Model.load(materialize_control_subset(str(driver), '1,2', tmp_path))
-    assert subset.actuator_ids == {'arm_joint1': 1, 'arm_joint2': 2}
+    subset = Model.load(materialize_control_subset(str(driver), '2,3', tmp_path))
+    assert subset.actuator_ids == {'motor_02': 2, 'motor_03': 3}
     group = subset.groups[0]
     assert group.position_dependent
     assert group.parameters == original.parameters
@@ -84,16 +84,30 @@ def test_hil_partial_group_requires_explicit_input_mapping(tmp_path):
         materialize_control_subset(str(driver), '8', tmp_path)
 
 
-def test_half_body_motor_2_requires_only_its_own_joint_feedback(tmp_path):
+def test_full_body_motor_1_requires_only_its_own_joint_feedback(tmp_path):
     from ament_index_python.packages import get_package_share_directory
     from motor_hardware_interface.workbench_control import WorkbenchModel
     from sensor_msgs.msg import JointState
-    model=Path(get_package_share_directory('robot_description'))/'models/half_body_robot'
-    config=materialize_control_subset(str(model/'config/motor_driver.yaml'),'2',tmp_path)
-    mapping=WorkbenchModel(config,str(model/'urdf/half_body_robot.urdf'))
-    assert list(mapping.ids.values())==[2]
-    assert mapping.joint_names==['joint_link2']
-    frame=JointState(name=['joint_link2'],position=[0.],velocity=[0.],effort=[0.])
+    model=Path(get_package_share_directory('robot_description'))/'models/full_body_robot'
+    config=materialize_control_subset(str(model/'config/motor_driver.yaml'),'1',tmp_path)
+    mapping=WorkbenchModel(config,str(model/'urdf/full_body_robot.urdf'))
+    assert list(mapping.ids.values())==[1]
+    assert mapping.joint_names==['waist_yaw']
+    frame=JointState(name=['waist_yaw'],position=[0.],velocity=[0.],effort=[0.])
     frame.header.stamp.sec=10
-    assert list(mapping.feedback(frame,10_000_000_000))==['joint_link2']
+    assert list(mapping.feedback(frame,10_000_000_000))==['waist_yaw']
+
+
+def test_disabled_groups_metadata_is_preserved_and_selection_is_rejected(tmp_path):
+    driver = source(tmp_path)
+    document = yaml.safe_load(driver.read_text())
+    document['motor_hardware']['disabled_groups'] = ['wrist']
+    driver.write_text(yaml.safe_dump(document))
+    with pytest.raises(ValueError, match='关闭'):
+        materialize_control_subset(str(driver), '8,9', tmp_path)
+    subset_path = materialize_control_subset(str(driver), '2', tmp_path)
+    subset_doc = yaml.safe_load(Path(subset_path).read_text())['motor_hardware']
+    assert subset_doc['disabled_groups'] == ['wrist']
+    assert subset_doc['disabled_joints'] == ['pitch', 'yaw']
+    assert subset_doc['disabled_motor_ids'] == [8, 9]
 

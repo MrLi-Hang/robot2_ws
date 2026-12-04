@@ -1,7 +1,9 @@
 """模型目录、传动元数据与电机型号库的只读文件接口。"""
 
 import importlib
+import os
 from pathlib import Path
+import tempfile
 import xml.etree.ElementTree as ET
 
 from ament_index_python.packages import get_package_share_directory
@@ -57,6 +59,10 @@ def model_transmissions(model, root=None):
     except (ImportError, RuntimeError, OSError, ValueError) as exc:
         raise ValueError(f"无法读取模型 {model!r} 的传动组：{exc}") from exc
     hardware = yaml.safe_load(driver_file.read_text(encoding="utf-8"))["motor_hardware"]
+    disabled_groups = {
+        str(g) for g in (hardware.get("disabled_groups") or [])
+        if isinstance(g, str) and g
+    }
     policy_defaults = {}
     for name, motor in hardware.get("motors", {}).items():
         command = motor.get("command", {})
@@ -70,12 +76,15 @@ def model_transmissions(model, root=None):
                 raise ValueError(
                     f"传动组 {group.name!r} 的电机 {actuator!r} 没有 motor id")
             motors.append({"name": actuator, "id": int(ids[actuator])})
-        encoded.append({
+        entry = {
             "name": str(group.name),
             "plugin": str(group.plugin),
             "motors": motors,
             "joints": [str(joint) for joint in group.joints],
-        })
+        }
+        if str(group.name) in disabled_groups:
+            entry["disabled"] = True
+        encoded.append(entry)
     direct = {}
     for group in encoded:
         if len(group["motors"]) != 1 or len(group["joints"]) != 1:
@@ -94,10 +103,18 @@ def model_transmissions(model, root=None):
             group["legacy_mapping_reason"] = None
         else:
             group["legacy_mapping_reason"] = "coupled_group_not_flattened"
+    disabled_motor_ids = sorted({
+        int(motor["id"])
+        for group in encoded
+        if group["name"] in disabled_groups
+        for motor in group["motors"]
+    })
     return {
         "model": model,
         "driver_file": str(driver_file),
         "policy_defaults": policy_defaults,
+        "disabled_groups": sorted(disabled_groups),
+        "disabled_motor_ids": disabled_motor_ids,
         "groups": encoded,
         "direct_joints": dict(sorted(direct.items())),
     }
@@ -316,4 +333,173 @@ def model_motor_params(model, root=None):
         "schema_version": int(data.get("schema_version", 1)),
         "templates": templates,
         "motors": motors,
+    }
+
+
+_PARAM_FIELD_MAP = {
+    0: ("pos_min", float),
+    1: ("pos_max", float),
+    2: ("vel_limit", float),
+    3: ("torque_limit", float),
+    4: ("limit_protect", bool),
+    5: ("direction", int),
+    6: ("t_max", float),
+    8: ("kp_max", float),
+    9: ("kd_max", float),
+}
+
+
+def _mirror_src_motor_params_path(install_path: Path, model: str) -> Path | None:
+    parts = install_path.parts
+    if "install" not in parts:
+        return None
+    idx = len(parts) - 1 - parts[::-1].index("install")
+    ws_root = Path(*parts[:idx])
+    candidate = ws_root / "src" / "robot_description" / "models" / model / "config" / "motor_params.yaml"
+    if candidate.is_file() and candidate.resolve() != install_path.resolve():
+        return candidate
+    return None
+
+
+def _values_match(a, b, kind):
+    if kind is bool:
+        return bool(a) is bool(b)
+    if kind is int:
+        return int(round(float(a))) == int(round(float(b)))
+    return abs(float(a) - float(b)) <= 1e-5
+
+
+def _format_motor_params_yaml(original_text: str, data: dict) -> str:
+    header_lines = []
+    for line in original_text.splitlines():
+        if line.startswith("#") or not line.strip():
+            header_lines.append(line)
+        else:
+            break
+    doc_head = {
+        "schema_version": int(data.get("schema_version", 1)),
+        "templates": data.get("templates") or {},
+    }
+    head_yaml = yaml.safe_dump(doc_head, sort_keys=False, allow_unicode=True).rstrip()
+    motor_lines = ["motors:"]
+    for entry in data.get("motors") or []:
+        compact = {"id": int(entry["id"]), "joint": str(entry["joint"])}
+        if "group" in entry:
+            compact["group"] = str(entry["group"])
+        compact["template"] = str(entry["template"])
+        compact["overrides"] = entry.get("overrides") or {}
+        dumped = yaml.safe_dump(
+            [compact], default_flow_style=True, sort_keys=False,
+            allow_unicode=True, width=4096,
+        ).strip()
+        # yaml.safe_dump([dict], default_flow_style=True) emits "[{...}]"
+        inner = dumped[1:-1].strip() if dumped.startswith("[") and dumped.endswith("]") else dumped
+        motor_lines.append(f"  - {inner}")
+    sections = []
+    if header_lines:
+        sections.append("\n".join(header_lines).rstrip())
+    sections.append(head_yaml)
+    sections.append("\n".join(motor_lines))
+    return "\n".join(sections) + "\n"
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    fd, tmp_name = tempfile.mkstemp(prefix=".motor_params_", suffix=".yaml", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def sync_motor_params_yaml(model: str, targets: list[dict], root=None) -> dict:
+    """将控制台下发的 PARAM_SET 目标同步写回模型 motor_params.yaml 的 overrides。"""
+    if not model or model != Path(model).name or model in (".", ".."):
+        return {"synced": False, "updated": 0, "paths": []}
+    models_root = Path(root) if root is not None else _models_root()
+    if models_root is None or not models_root.is_dir():
+        return {"synced": False, "updated": 0, "paths": []}
+    primary = models_root / model / "config" / "motor_params.yaml"
+    if not primary.is_file():
+        return {"synced": False, "updated": 0, "paths": []}
+
+    parsed_targets = []
+    for t in targets or []:
+        if not isinstance(t, dict):
+            continue
+        try:
+            field_code = int(t.get("field"))
+            motor_id = int(t.get("motor_id"))
+            raw_value = float(t.get("value"))
+        except (TypeError, ValueError):
+            continue
+        spec = _PARAM_FIELD_MAP.get(field_code)
+        if spec is None:
+            continue
+        key, kind = spec
+        if kind is bool:
+            norm_val = bool(round(raw_value) != 0)
+        elif kind is int:
+            norm_val = int(round(raw_value))
+        else:
+            norm_val = round(raw_value, 6)
+        parsed_targets.append((motor_id, key, kind, norm_val))
+
+    if not parsed_targets:
+        return {"synced": False, "updated": 0, "paths": []}
+
+    candidate_paths = [primary]
+    src_mirror = _mirror_src_motor_params_path(primary, model)
+    if src_mirror is not None:
+        candidate_paths.append(src_mirror)
+
+    updated_count = 0
+    written_paths = []
+    for path in candidate_paths:
+        original_text = path.read_text(encoding="utf-8")
+        data = yaml.safe_load(original_text) or {}
+        templates = data.get("templates") or {}
+        motors_by_id = {
+            int(m["id"]): m
+            for m in (data.get("motors") or [])
+            if isinstance(m, dict) and m.get("id") is not None
+        }
+        changed = False
+        file_updates = 0
+        for motor_id, key, kind, norm_val in parsed_targets:
+            entry = motors_by_id.get(motor_id)
+            if entry is None:
+                continue
+            tpl = templates.get(entry.get("template")) or {}
+            overrides = entry.get("overrides")
+            if not isinstance(overrides, dict):
+                overrides = {}
+                entry["overrides"] = overrides
+            if key in tpl and _values_match(norm_val, tpl[key], kind):
+                if key in overrides:
+                    del overrides[key]
+                    changed = True
+                    file_updates += 1
+            else:
+                if key not in overrides or not _values_match(overrides[key], norm_val, kind):
+                    overrides[key] = norm_val
+                    changed = True
+                    file_updates += 1
+        if changed:
+            _atomic_write_text(path, _format_motor_params_yaml(original_text, data))
+            written_paths.append(str(path))
+            if path == primary:
+                updated_count = file_updates
+
+    return {
+        "synced": bool(written_paths),
+        "updated": updated_count,
+        "paths": written_paths,
     }

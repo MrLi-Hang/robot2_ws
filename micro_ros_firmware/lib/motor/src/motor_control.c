@@ -137,6 +137,34 @@ bool motor_control_requeue_p0(motor_control_context_t *ctx,
   return motor_control_push_tx_p0(ctx, entry, frame);
 }
 
+static const motor_protocol_model_profile_t *effective_profile(
+    const motor_control_entry_t *entry,
+    motor_protocol_model_profile_t *scratch) {
+  if (entry == NULL || entry->profile == NULL) {
+    return NULL;
+  }
+  *scratch = *entry->profile;
+  const uint16_t t_bit = (uint16_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_T_MAX);
+  if ((entry->dev_raw_present & t_bit) &&
+      entry->dev_raw[MOTOR_PROTOCOL_PARAM_SLOT_T_MAX] > 0U) {
+    scratch->mit_torque_limit_nm =
+        (float)entry->dev_raw[MOTOR_PROTOCOL_PARAM_SLOT_T_MAX];
+  }
+  const uint16_t kp_bit = (uint16_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX);
+  if ((entry->dev_raw_present & kp_bit) &&
+      entry->dev_raw[MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX] > 0U) {
+    scratch->mit_kp_limit =
+        (float)entry->dev_raw[MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX];
+  }
+  const uint16_t kd_bit = (uint16_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_KD_MAX);
+  if ((entry->dev_raw_present & kd_bit) &&
+      entry->dev_raw[MOTOR_PROTOCOL_PARAM_SLOT_KD_MAX] > 0U) {
+    scratch->mit_kd_limit =
+        (float)entry->dev_raw[MOTOR_PROTOCOL_PARAM_SLOT_KD_MAX];
+  }
+  return scratch;
+}
+
 // 统一生成失能/软停帧；推送前设置 last_p0_kind，供下游拒收时重编码。
 // 编码失败或队列满均挂起重试，并更新诊断计数。
 bool motor_control_send_p0(motor_control_context_t *ctx,
@@ -161,16 +189,18 @@ bool motor_control_send_p0(motor_control_context_t *ctx,
   ctx->tx_cancel_pending |= UINT64_C(1) << slot;
   entry->last_p0_kind = kind;
   motor_protocol_tx_frame_t frame = {0};
+  motor_protocol_model_profile_t scratch;
+  const motor_protocol_model_profile_t *eff = effective_profile(entry, &scratch);
   bool encoded = false;
   if (entry->adapter != NULL && kind == MOTOR_CONTROL_P0_DISABLE) {
     encoded = entry->adapter->encode_disable != NULL &&
-        entry->adapter->encode_disable(entry->profile, entry->node,
+        entry->adapter->encode_disable(eff, entry->node,
         entry->bus_index, &frame);
   } else if (entry->adapter != NULL && kind == MOTOR_CONTROL_P0_SOFT_STOP) {
     // 软停编码需要 Profile 的力矩/限位量，缺失即视为编码失败。
-    encoded = entry->profile != NULL &&
+    encoded = eff != NULL &&
         entry->adapter->encode_soft_stop != NULL &&
-        entry->adapter->encode_soft_stop(entry->profile, entry->node,
+        entry->adapter->encode_soft_stop(eff, entry->node,
         entry->bus_index, &frame);
   }
   if (!encoded) {
@@ -452,19 +482,72 @@ static void entry_interpolated_state(const motor_control_entry_t *entry,
 static bool entry_push_mit(motor_control_context_t *ctx,
     motor_control_entry_t *entry, size_t index,
     uint32_t now_ms, bool supersede_p0) {
-  const motor_protocol_model_profile_t *profile = entry->profile;
-  motor_protocol_model_profile_t effective = *profile;
-  const uint8_t t_bit = (uint8_t)(1U << MOTOR_PROTOCOL_PARAM_SLOT_T_MAX);
-  if ((entry->dev_raw_present & t_bit) && entry->dev_raw[MOTOR_PROTOCOL_PARAM_SLOT_T_MAX] > 0U)
-    effective.mit_torque_limit_nm = (float)entry->dev_raw[MOTOR_PROTOCOL_PARAM_SLOT_T_MAX];
-  profile = &effective;
+  motor_protocol_model_profile_t effective;
+  const motor_protocol_model_profile_t *profile =
+      effective_profile(entry, &effective);
   motor_protocol_control_intent_t intent = {0};
   intent.position_rad = entry->interp_position_rad;
   intent.velocity_rad_s = entry->interp_velocity_rad_s;
   intent.effort_nm = entry->target_effort_nm;
   intent.kp = entry->has_kp_kd ? entry->kp : profile->default_kp;
   intent.kd = entry->has_kp_kd ? entry->kd : profile->default_kd;
+  if (profile->mit_kp_limit > 0.0f) {
+    intent.kp = fminf(fmaxf(intent.kp, 0.0f), profile->mit_kp_limit);
+  }
+  if (profile->mit_kd_limit > 0.0f) {
+    intent.kd = fminf(fmaxf(intent.kd, 0.0f), profile->mit_kd_limit);
+  }
+  if (profile->mit_torque_limit_nm > 0.0f) {
+    intent.effort_nm = fminf(
+        fmaxf(intent.effort_nm, -profile->mit_torque_limit_nm),
+        profile->mit_torque_limit_nm);
+  }
   intent.enable = true;
+  entry->limit_flags &= ~MOTOR_PROTOCOL_LIMIT_SPRING;
+  if (entry->max_spring_torque_nm > 0.0f && intent.kp > 0.0f &&
+      entry->has_measured && isfinite(entry->measured.position_rad)) {
+    float kp_joint = intent.kp;
+    if (profile->kp_current_gain_scale > 0.0f) {
+      const float joint_nm_per_amp = profile->torque_constant_nm_per_amp *
+          profile->gear_ratio * profile->gear_efficiency;
+      kp_joint = (intent.kp / profile->kp_current_gain_scale) *
+          profile->gear_ratio * joint_nm_per_amp;
+    }
+    float tau_total_max =
+        profile->peak_torque_nm > 0.0f ? profile->peak_torque_nm : 0.0f;
+    if ((profile->capability_flags & MOTOR_PROTOCOL_CAP_LIMIT_DEVICE_SIDE) != 0U &&
+        entry->dev_limits_valid && isfinite(entry->dev_max_torque_nm) &&
+        entry->dev_max_torque_nm > 0.0f) {
+      tau_total_max = tau_total_max > 0.0f
+          ? fminf(tau_total_max, entry->dev_max_torque_nm)
+          : entry->dev_max_torque_nm;
+    } else if ((profile->capability_flags & MOTOR_PROTOCOL_CAP_LIMIT_SOFTWARE) != 0U &&
+        entry->has_soft_torque_limit && isfinite(entry->soft_max_torque_nm) &&
+        entry->soft_max_torque_nm > 0.0f) {
+      tau_total_max = tau_total_max > 0.0f
+          ? fminf(tau_total_max, entry->soft_max_torque_nm)
+          : entry->soft_max_torque_nm;
+    }
+    if (tau_total_max <= 0.0f) {
+      tau_total_max = entry->max_spring_torque_nm;
+    }
+    const float tau_ff = intent.effort_nm;
+    const float cap = entry->max_spring_torque_nm;
+    const float tau_pos = fminf(cap, fmaxf(0.0f, tau_total_max - tau_ff));
+    const float tau_neg = fminf(cap, fmaxf(0.0f, tau_total_max + tau_ff));
+    if (kp_joint > 0.0f && isfinite(kp_joint)) {
+      const float q_meas = entry->measured.position_rad;
+      const float q_hi = q_meas + tau_pos / kp_joint;
+      const float q_lo = q_meas - tau_neg / kp_joint;
+      if (intent.position_rad > q_hi) {
+        intent.position_rad = q_hi;
+        entry->limit_flags |= MOTOR_PROTOCOL_LIMIT_SPRING;
+      } else if (intent.position_rad < q_lo) {
+        intent.position_rad = q_lo;
+        entry->limit_flags |= MOTOR_PROTOCOL_LIMIT_SPRING;
+      }
+    }
+  }
   motor_protocol_tx_frame_t mit_frame = {0};
   if (entry->adapter->encode_mit_command == NULL ||
       !entry->adapter->encode_mit_command(profile, entry->node, entry->bus_index,
@@ -583,8 +666,11 @@ static void entry_apply_target(motor_control_context_t *ctx,
   // 使能时序：未使能先发使能帧；有整定门的协议在本窗内不发运动目标。
   if (!entry->motion_enabled) {
     motor_protocol_tx_frame_t enable_frame = {0};
+    motor_protocol_model_profile_t effective;
+    const motor_protocol_model_profile_t *eff_profile =
+        effective_profile(entry, &effective);
     if (entry->adapter->encode_enable == NULL ||
-        !entry->adapter->encode_enable(profile, entry->node, entry->bus_index,
+        !entry->adapter->encode_enable(eff_profile, entry->node, entry->bus_index,
         &enable_frame)) {
       entry->protocol_error_count++;
       entry->last_failure_reason = MOTOR_CONTROL_FAULT_PROTOCOL_ERROR;
@@ -804,7 +890,9 @@ bool motor_control_apply_policy(motor_control_context_t *ctx,
   for (uint8_t i = 0U; i < snapshot->target_count; ++i) {
     const motor_control_policy_target_t *target = &snapshot->targets[i];
     if (!isfinite(target->kp) || !isfinite(target->kd) || target->kp < 0.0f ||
-        target->kd < 0.0f) {
+        target->kd < 0.0f || !isfinite(target->max_spring_torque_nm) ||
+        (target->max_spring_torque_nm < 0.0f &&
+         target->max_spring_torque_nm != MOTOR_CONTROL_SPRING_TORQUE_KEEP)) {
       ctx->policy_rejected_count++;
       return false;
     }
@@ -837,6 +925,7 @@ bool motor_control_apply_policy(motor_control_context_t *ctx,
     request.policy_generation = snapshot->policy_generation;
     // 显式确认位须传到保护关闭时的武装门禁。
     request.confirm_unprotected = snapshot->targets[i].confirm_unprotected;
+    request.max_spring_torque_nm = snapshot->targets[i].max_spring_torque_nm;
     (void)motor_control_apply_policy_entry(ctx, entry, &request, now_ms);
   }
   return true;
@@ -895,20 +984,22 @@ static void service_p0_retries(motor_control_context_t *ctx) {
       continue;
     }
     motor_protocol_tx_frame_t frame = {0};
+    motor_protocol_model_profile_t scratch;
+    const motor_protocol_model_profile_t *eff = effective_profile(entry, &scratch);
     bool encoded = false;
     if (entry->p0_kind == MOTOR_CONTROL_P0_SOFT_STOP &&
-        entry->adapter != NULL && entry->profile != NULL &&
+        entry->adapter != NULL && eff != NULL &&
         entry->adapter->encode_soft_stop != NULL) {
-      encoded = entry->adapter->encode_soft_stop(entry->profile, entry->node,
+      encoded = entry->adapter->encode_soft_stop(eff, entry->node,
           entry->bus_index, &frame);
     } else if (entry->p0_kind == MOTOR_CONTROL_P0_DISABLE &&
         entry->adapter != NULL && entry->adapter->encode_disable != NULL) {
-      encoded = entry->adapter->encode_disable(entry->profile, entry->node,
+      encoded = entry->adapter->encode_disable(eff, entry->node,
           entry->bus_index, &frame);
     } else if (entry->p0_kind == MOTOR_CONTROL_P0_ENABLE &&
-        entry->adapter != NULL && entry->profile != NULL &&
+        entry->adapter != NULL && eff != NULL &&
         entry->adapter->encode_enable != NULL) {
-      encoded = entry->adapter->encode_enable(entry->profile, entry->node,
+      encoded = entry->adapter->encode_enable(eff, entry->node,
           entry->bus_index, &frame);
     } else {
       encoded = false;

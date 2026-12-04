@@ -5,6 +5,7 @@ import time
 import xml.etree.ElementTree as ET
 
 from robot_transmission import Model
+import yaml
 
 from .systemd_units import STATE_NAMES, UNIT_FEEDBACK, SystemdUnits, UnitState
 
@@ -219,13 +220,19 @@ class FirmwareFeedbackManager:
             transmission = (self._validate_files(model, driver, urdf)
                             if driver.name in ('motor_driver.simulation.yaml', 'motor_driver.hil.yaml')
                             else self._validate(model))
+            driver_doc = yaml.safe_load(driver.read_text(encoding='utf-8')) or {}
+            disabled_groups = {
+                str(g) for g in ((driver_doc.get('motor_hardware') or {}).get('disabled_groups') or [])
+                if isinstance(g, str) and g
+            }
             available = set(transmission.actuator_ids.values() if motor_ids is None else motor_ids)
             selected = sorted({transmission.actuator_ids[name]
                 for group in transmission.groups
-                if driver.name == 'motor_driver.hil.yaml' or all(
-                    transmission.actuator_ids[name] in available for name in group.actuators)
+                if group.name not in disabled_groups
+                and (driver.name == 'motor_driver.hil.yaml' or all(
+                    transmission.actuator_ids[name] in available for name in group.actuators))
                 for name in group.actuators if transmission.actuator_ids[name] in available})
-            ids = ','.join(map(str, selected)) if motor_ids is not None else ''
+            ids = ','.join(map(str, selected)) if (motor_ids is not None or disabled_groups) else ''
             session = str(session_id)
             profile = self.models_root / model / 'config' / 'fastdds_udp.xml'
             override_dds_profile = str(profile) if hil and profile.is_file() else ''

@@ -7,8 +7,8 @@ templates:
   vaxor_2550:
     pos_min: -3.14159
     pos_max: 3.14159
-    vel_limit: 6.28
-    torque_limit: 12.0
+    vel_limit: 4.189
+    torque_limit: 1.8
     limit_protect: true
     direction: 0
     t_max: 80.0
@@ -18,10 +18,12 @@ templates:
     pos_min: -3.14
     pos_max: 3.14
     vel_limit: 3.14
-    torque_limit: 12.0
+    torque_limit: 11.0
     limit_protect: true
     direction: 0
-    t_max: 80.0
+    t_max: 12.0
+    kp_max: 50.0
+    kd_max: 10.0
     kp: 30.0
     kd: 1.0
   cerb_r58_101:
@@ -31,45 +33,47 @@ templates:
     torque_limit: 36.0
     limit_protect: true
     direction: 0
-    t_max: 80.0
-    kp: 30.0
-    kd: 1.0
+    t_max: 45.0
+    kp_max: 100.0
+    kd_max: 20.0
+    kp: 60.0
+    kd: 2.0
 
 motors:
-  - {id: 1, joint: waist_yaw, template: cerb_r58_101, overrides: {}}
-  - {id: 2, joint: waist_pitch, group: waist, template: cerb_r58_101, overrides: {}}
-  - {id: 3, joint: waist_roll, group: waist, template: cerb_r58_101, overrides: {}}
-  - {id: 4, joint: pelvis_roll, group: hips, template: cerb_r58_101, overrides: {}}
-  - {id: 5, joint: pelvis_pitch, group: hips, template: cerb_r58_101, overrides: {}}
-  - {id: 6, joint: left_scapula_yaw, group: left_shoulder, template: cerb_r48_101, overrides: {}}
-  - {id: 7, joint: left_scapula_roll, group: left_shoulder, template: cerb_r48_101, overrides: {}}
-  - {id: 8, joint: left_shoulder_pitch, template: cerb_r58_101, overrides: {}}
-  - {id: 9, joint: left_shoulder_roll, template: cerb_r58_101, overrides: {}}
-  - {id: 10, joint: left_shoulder_yaw, template: cerb_r48_101, overrides: {}}
-  - {id: 11, joint: left_elbow_pitch, template: cerb_r48_101, overrides: {}}
-  - {id: 12, joint: left_forearm_yaw, template: cerb_r48_101, overrides: {}}
-  - {id: 13, joint: left_wrist_pitch, group: left_wrist, template: vaxor_2550, overrides: {}}
-  - {id: 14, joint: left_wrist_roll, group: left_wrist, template: vaxor_2550, overrides: {}}
-  - {id: 15, joint: right_scapula_yaw, group: right_shoulder, template: cerb_r48_101, overrides: {}}
-  - {id: 16, joint: right_scapula_roll, group: right_shoulder, template: cerb_r48_101, overrides: {}}
-  - {id: 17, joint: right_shoulder_pitch, template: cerb_r58_101, overrides: {}}
-  - {id: 18, joint: right_shoulder_roll, template: cerb_r58_101, overrides: {}}
-  - {id: 19, joint: right_shoulder_yaw, template: cerb_r48_101, overrides: {}}
-  - {id: 20, joint: right_elbow_pitch, template: cerb_r48_101, overrides: {}}
-  - {id: 21, joint: right_forearm_yaw, template: cerb_r48_101, overrides: {}}
-  - {id: 22, joint: right_wrist_pitch, group: right_wrist, template: vaxor_2550, overrides: {}}
-  - {id: 23, joint: right_wrist_roll, group: right_wrist, template: vaxor_2550, overrides: {}}
-  - {id: 24, joint: left_hip_pitch, template: cerb_r58_101, overrides: {}}
-  - {id: 25, joint: left_hip_roll, template: cerb_r58_101, overrides: {}}
-  - {id: 26, joint: left_hip_yaw, template: cerb_r58_101, overrides: {}}
-  - {id: 27, joint: left_knee_pitch, template: cerb_r48_101, overrides: {}}
-  - {id: 28, joint: left_shank_yaw, template: cerb_r48_101, overrides: {}}
-  - {id: 29, joint: left_ankle_pitch, template: cerb_r48_101, overrides: {}}
-  - {id: 30, joint: left_ankle_roll, template: vaxor_2550, overrides: {}}
-  - {id: 31, joint: right_hip_pitch, template: cerb_r58_101, overrides: {}}
-  - {id: 32, joint: right_hip_roll, template: cerb_r58_101, overrides: {}}
-  - {id: 33, joint: right_hip_yaw, template: cerb_r58_101, overrides: {}}
-  - {id: 34, joint: right_knee_pitch, template: cerb_r48_101, overrides: {}}
-  - {id: 35, joint: right_shank_yaw, template: cerb_r48_101, overrides: {}}
-  - {id: 36, joint: right_ankle_pitch, template: cerb_r48_101, overrides: {}}
-  - {id: 37, joint: right_ankle_roll, template: vaxor_2550, overrides: {}}
+  - {id: 1, joint: waist_yaw, template: cerb_r58_101, overrides: {pos_min: -0.2071, pos_max: 0.2071}}
+  - {id: 2, joint: waist_pitch, group: waist, template: cerb_r58_101, overrides: {pos_min: -0.5931, pos_max: 0.7048}}
+  - {id: 3, joint: waist_roll, group: waist, template: cerb_r58_101, overrides: {pos_min: -0.722, pos_max: 0.5691}}
+  - {id: 4, joint: pelvis_roll, group: hips, template: cerb_r58_101, overrides: {pos_min: -0.2959, pos_max: 0.6288}}
+  - {id: 5, joint: pelvis_pitch, group: hips, template: cerb_r58_101, overrides: {pos_min: -0.5434, pos_max: 0.4013}}
+  - {id: 6, joint: left_scapula_yaw, group: left_shoulder, template: cerb_r48_101, overrides: {pos_min: -0.3816, pos_max: 0.8703}}
+  - {id: 7, joint: left_scapula_roll, group: left_shoulder, template: cerb_r48_101, overrides: {pos_min: -0.6354, pos_max: 0.1971}}
+  - {id: 8, joint: left_shoulder_pitch, template: cerb_r58_101, overrides: {pos_min: -3.14, pos_max: 3.14}}
+  - {id: 9, joint: left_shoulder_roll, template: cerb_r58_101, overrides: {pos_min: -3.14, pos_max: 0.2026}}
+  - {id: 10, joint: left_shoulder_yaw, template: cerb_r48_101, overrides: {pos_min: -3.14, pos_max: 3.14}}
+  - {id: 11, joint: left_elbow_pitch, template: cerb_r48_101, overrides: {pos_min: -2.8293, pos_max: 2.6015}}
+  - {id: 12, joint: left_forearm_yaw, template: cerb_r48_101, overrides: {pos_min: -3.14, pos_max: 3.14}}
+  - {id: 13, joint: left_wrist_pitch, group: left_wrist, template: vaxor_2550, overrides: {pos_min: -1.0794, pos_max: 1.0882}}
+  - {id: 14, joint: left_wrist_roll, group: left_wrist, template: vaxor_2550, overrides: {pos_min: -1.0824, pos_max: 1.1824}}
+  - {id: 15, joint: right_scapula_yaw, group: right_shoulder, template: cerb_r48_101, overrides: {pos_min: -0.8703, pos_max: 0.3816}}
+  - {id: 16, joint: right_scapula_roll, group: right_shoulder, template: cerb_r48_101, overrides: {pos_min: -0.1971, pos_max: 0.6354}}
+  - {id: 17, joint: right_shoulder_pitch, template: cerb_r58_101, overrides: {pos_min: -3.14, pos_max: 3.14}}
+  - {id: 18, joint: right_shoulder_roll, template: cerb_r58_101, overrides: {pos_min: -0.1908, pos_max: 3.14}}
+  - {id: 19, joint: right_shoulder_yaw, template: cerb_r48_101, overrides: {pos_min: -3.14, pos_max: 3.14}}
+  - {id: 20, joint: right_elbow_pitch, template: cerb_r48_101, overrides: {pos_min: -2.8356, pos_max: 2.5948}}
+  - {id: 21, joint: right_forearm_yaw, template: cerb_r48_101, overrides: {pos_min: -3.14, pos_max: 3.14}}
+  - {id: 22, joint: right_wrist_pitch, group: right_wrist, template: vaxor_2550, overrides: {pos_min: -1.4875, pos_max: 1.6608}}
+  - {id: 23, joint: right_wrist_roll, group: right_wrist, template: vaxor_2550, overrides: {pos_min: -1.7907, pos_max: 1.4437}}
+  - {id: 24, joint: left_hip_pitch, template: cerb_r58_101, overrides: {pos_min: -0.6665, pos_max: 1.6296}}
+  - {id: 25, joint: left_hip_roll, template: cerb_r58_101, overrides: {pos_min: -0.9938, pos_max: 0.3375}}
+  - {id: 26, joint: left_hip_yaw, template: cerb_r58_101, overrides: {pos_min: -3.14, pos_max: 3.14}}
+  - {id: 27, joint: left_knee_pitch, template: cerb_r48_101, overrides: {pos_min: -2.7723, pos_max: 2.5151}}
+  - {id: 28, joint: left_shank_yaw, template: cerb_r48_101, overrides: {pos_min: -3.14, pos_max: 3.14}}
+  - {id: 29, joint: left_ankle_pitch, template: cerb_r48_101, overrides: {pos_min: -2.2724, pos_max: 2.0238}}
+  - {id: 30, joint: left_ankle_roll, template: vaxor_2550, overrides: {pos_min: -1.9329, pos_max: 1.9303}}
+  - {id: 31, joint: right_hip_pitch, template: cerb_r58_101, overrides: {pos_min: -1.4148, pos_max: 0.8196}}
+  - {id: 32, joint: right_hip_roll, template: cerb_r58_101, overrides: {pos_min: -0.9831, pos_max: 0.336}}
+  - {id: 33, joint: right_hip_yaw, template: cerb_r58_101, overrides: {pos_min: -3.14, pos_max: 3.14}}
+  - {id: 34, joint: right_knee_pitch, template: cerb_r48_101, overrides: {pos_min: -2.7723, pos_max: 2.5151}}
+  - {id: 35, joint: right_shank_yaw, template: cerb_r48_101, overrides: {pos_min: -3.14, pos_max: 3.14}}
+  - {id: 36, joint: right_ankle_pitch, template: cerb_r48_101, overrides: {pos_min: -1.9454, pos_max: 2.3484}}
+  - {id: 37, joint: right_ankle_roll, template: vaxor_2550, overrides: {pos_min: -1.9303, pos_max: 1.9329}}

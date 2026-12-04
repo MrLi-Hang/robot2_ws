@@ -25,6 +25,7 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_step_linkages test/test_step_linkages.py)
   ament_add_pytest_test(test_hips_mounting test/test_hips_mounting.py)
   ament_add_pytest_test(test_full_body_geometry_limits test/test_full_body_geometry_limits.py)
+  ament_add_pytest_test(test_full_body_torque_collision test/test_full_body_torque_collision.py)
 endif()
 
 ament_package()

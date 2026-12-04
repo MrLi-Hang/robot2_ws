@@ -161,8 +161,12 @@ bool param_store_blob_set_device_raw(param_store_blob_t *blob, uint16_t motor_id
   if (rec == NULL) {
     return false; // 64 条记录全占用
   }
-  rec->device_raw[(unsigned)slot] = raw;
-  rec->device_raw_present |= (uint8_t)(1U << (unsigned)slot);
+  if ((unsigned)slot < 8U) {
+    rec->device_raw[(unsigned)slot] = raw;
+  } else {
+    rec->device_raw_ext[(unsigned)slot - 8U] = raw;
+  }
+  rec->device_raw_present |= (uint16_t)(1U << (unsigned)slot);
   return true;
 }
 
@@ -174,14 +178,15 @@ bool param_store_blob_get_device_raw(const param_store_blob_t *blob,
   }
   const param_store_record_t *rec = find_record_const(blob, motor_id);
   if (rec == NULL ||
-      (rec->device_raw_present & (uint8_t)(1U << (unsigned)slot)) == 0U) {
+      (rec->device_raw_present & (uint16_t)(1U << (unsigned)slot)) == 0U) {
     return false;
   }
-  *raw = rec->device_raw[(unsigned)slot];
+  *raw = ((unsigned)slot < 8U) ? rec->device_raw[(unsigned)slot]
+                               : rec->device_raw_ext[(unsigned)slot - 8U];
   return true;
 }
 
-uint8_t param_store_blob_device_raw_present(const param_store_blob_t *blob,
+uint16_t param_store_blob_device_raw_present(const param_store_blob_t *blob,
     uint16_t motor_id) {
   if (blob == NULL) {
     return 0U;
@@ -326,7 +331,7 @@ param_store_blob_t *param_store_blob_migrate_v2(void *v2_src, size_t src_size,
     to->present = from->present;
     to->motor_id = from->motor_id;
     // 仅迁移低 4 位，防止畸形旧 blob 将新增安全/方向槽误报为已核验。
-    to->device_raw_present = (uint8_t)(from->device_raw_present & 0x0FU);
+    to->device_raw_present = (uint16_t)(from->device_raw_present & 0x0FU);
     to->kp = from->kp;
     to->kd = from->kd;
     to->pos_min = from->pos_min;

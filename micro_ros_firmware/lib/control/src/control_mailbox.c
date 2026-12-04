@@ -42,6 +42,10 @@ static bool config_request_is_valid(
     return request->value.direction_raw <= 1U;
   case CONTROL_MAILBOX_CONFIG_SET_T_MAX:
     return request->value.t_max_raw > 0U && request->value.t_max_raw <= 16777215U;
+  case CONTROL_MAILBOX_CONFIG_SET_KP_MAX:
+    return request->value.kp_max_raw > 0U && request->value.kp_max_raw <= 16777215U;
+  case CONTROL_MAILBOX_CONFIG_SET_KD_MAX:
+    return request->value.kd_max_raw > 0U && request->value.kd_max_raw <= 16777215U;
   case CONTROL_MAILBOX_CONFIG_SET_NODE_ID:
     return request->value.new_node_id >= 1U && request->value.new_node_id <= 64U;
   case CONTROL_MAILBOX_CONFIG_SAVE_DEVICE_FLASH:

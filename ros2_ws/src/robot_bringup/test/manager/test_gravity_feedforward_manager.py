@@ -100,12 +100,24 @@ def test_validate_joint_map_returns_numeric_ids():
     assert validate_joint_map('1:a,10:b') == {1: 'a', 10: 'b'}
 
 
-@pytest.mark.parametrize('gain', [-0.1, 1.01, float('nan'), float('inf'), 10**400, True, '0.5', None])
+@pytest.mark.parametrize('gain', [-0.1, 2.01, float('nan'), float('inf'), 10**400, True, '0.5', None])
 def test_invalid_gain_never_reaches_the_controller(models, gain):
     manager, writer, _ = _manager(models)
-    with pytest.raises(ValueError, match='0..1'):
+    with pytest.raises(ValueError, match='0..2'):
         manager.start(_request(effort_gain=gain))
     assert not writer.calls
+
+
+def test_overcompensation_gain_in_0_to_2_is_accepted(models):
+    manager, writer, _ = _manager(models)
+    manager.start(_request(effort_gain=1.5))
+    assert writer.calls == [{'enabled': True, 'effort_gain': 1.5}]
+    writer.reply()
+    manager.observe(_control(mode='return', gravity_enabled=True, effort_gain=1.5))
+    assert manager.status()['state'] == 'running'
+    assert manager.status()['pending'] is None
+    manager.set_gain(2.0)
+    assert writer.calls[-1] == {'effort_gain': 2.0}
 
 
 @pytest.mark.parametrize('model', ['', None, 'other', '../arm'])
@@ -135,6 +147,8 @@ def test_start_requires_fresh_real_status(models):
 @pytest.mark.parametrize('mode,enabled,state', [
     ('trajectory', True, 'running'), ('trajectory', False, 'stopped'),
     ('follow', True, 'running'), ('follow', False, 'stopped'),
+    ('gravity', True, 'running'), ('gravity', False, 'stopped'),
+    ('return', True, 'running'), ('return', False, 'stopped'),
     ('manual', True, 'stopped'), ('stopped', True, 'stopped'),
 ])
 def test_restart_restores_only_observed_active_enabled_state(models, mode, enabled, state):
@@ -287,3 +301,119 @@ def test_empty_exception_still_reports_a_failure(models):
     writer.futures[-1].set_exception(RuntimeError())
     assert manager.status()['error']
     assert manager.status()['pending'] is None
+
+
+def test_start_accepts_valid_partial_subsets_and_rejects_split_groups(models):
+    manager, writer, _ = _manager(models)
+    manager.observe(_control(joint_names=['yaw']))
+    manager.start(_request())
+    assert writer.calls[-1] == {'enabled': True, 'effort_gain': 0.6}
+
+    manager, writer, _ = _manager(models)
+    manager.observe(_control(joint_names=['wrist_a', 'wrist_b']))
+    manager.start(_request())
+    assert writer.calls[-1] == {'enabled': True, 'effort_gain': 0.6}
+
+    manager, writer, _ = _manager(models)
+    manager.observe(_control(joint_names=['wrist_a']))
+    with pytest.raises(ValueError, match='transmission group'):
+        manager.start(_request())
+    assert not writer.calls
+
+
+def test_start_validates_urdf_descendant_closure_when_urdf_exists(tmp_path):
+    config = tmp_path / _MODEL / 'config'
+    urdf_dir = tmp_path / _MODEL / 'urdf'
+    config.mkdir(parents=True)
+    urdf_dir.mkdir(parents=True)
+    (config / 'motor_driver.yaml').write_text('''motor_hardware:
+  motors:
+    m1: {id: 1, joint: waist}
+    m2: {id: 2, joint: left_shoulder}
+    m3: {id: 3, joint: left_elbow}
+    m4: {id: 4, joint: left_hip}
+    m5: {id: 5, joint: left_knee}
+    m6: {id: 6, joint: right_hip}
+    m7: {id: 7, joint: right_knee}
+''')
+    (urdf_dir / f'{_MODEL}.urdf').write_text('''<robot name="arm">
+  <link name="base"/>
+  <joint name="left_shoulder" type="revolute"><parent link="base"/><child link="lu"/></joint>
+  <link name="lu"/>
+  <joint name="left_elbow" type="revolute"><parent link="lu"/><child link="lf"/></joint>
+  <link name="lf"/>
+  <joint name="waist" type="revolute"><parent link="base"/><child link="pelvis"/></joint>
+  <link name="pelvis"/>
+  <joint name="left_hip" type="revolute"><parent link="pelvis"/><child link="lt"/></joint>
+  <link name="lt"/>
+  <joint name="left_knee" type="revolute"><parent link="lt"/><child link="ls"/></joint>
+  <link name="ls"/>
+  <joint name="right_hip" type="revolute"><parent link="pelvis"/><child link="rt"/></joint>
+  <link name="rt"/>
+  <joint name="right_knee" type="revolute"><parent link="rt"/><child link="rs"/></joint>
+  <link name="rs"/>
+</robot>''')
+
+    for valid in (['left_shoulder', 'left_elbow'], ['left_hip', 'left_knee'], ['waist', 'left_hip', 'left_knee']):
+        writer = Writer()
+        manager = GravityFeedforwardManager(tmp_path, writer, clock=lambda: 100.0)
+        manager.observe(_control(joint_names=valid))
+        manager.start(_request())
+        assert writer.calls == [{'enabled': True, 'effort_gain': 0.6}]
+
+    for invalid in (['left_shoulder'],):
+        writer = Writer()
+        manager = GravityFeedforwardManager(tmp_path, writer, clock=lambda: 100.0)
+        manager.observe(_control(joint_names=invalid))
+        with pytest.raises(ValueError, match='下游关节'):
+            manager.start(_request())
+        assert not writer.calls
+
+
+def test_start_accepts_mixed_complete_and_split_groups(models):
+    manager, writer, _ = _manager(models)
+    manager.observe(_control(joint_names=['yaw', 'wrist_a']))
+    manager.start(_request())
+    assert writer.calls == [{'enabled': True, 'effort_gain': 0.6}]
+
+
+def test_start_accepts_proximal_joints_when_distal_group_is_disabled(tmp_path):
+    config = tmp_path / _MODEL / 'config'
+    urdf_dir = tmp_path / _MODEL / 'urdf'
+    config.mkdir(parents=True)
+    urdf_dir.mkdir(parents=True)
+    (config / 'motor_driver.yaml').write_text('''motor_hardware:
+  disabled_groups:
+    - right_wrist
+  motors:
+    m1: {id: 1, joint: right_shoulder}
+    m2: {id: 2, joint: right_wrist_pitch}
+    m3: {id: 3, joint: right_wrist_roll}
+  transmissions_file: transmissions.yaml
+''')
+    (config / 'transmissions.yaml').write_text('''transmissions:
+  direct_1:
+    plugin: transmission_interface/SimpleTransmission
+    actuators: [m1]
+    joints: [right_shoulder]
+  right_wrist:
+    plugin: transmission_interface/DifferentialTransmission
+    actuators: [m2, m3]
+    joints: [right_wrist_pitch, right_wrist_roll]
+    actuator_reduction: [1, 1]
+    joint_reduction: [1, 1]
+''')
+    (urdf_dir / f'{_MODEL}.urdf').write_text('''<robot name="arm">
+  <link name="base"/>
+  <joint name="right_shoulder" type="revolute"><parent link="base"/><child link="ua"/></joint>
+  <link name="ua"/>
+  <joint name="right_wrist_pitch" type="revolute"><parent link="ua"/><child link="wp"/></joint>
+  <link name="wp"/>
+  <joint name="right_wrist_roll" type="revolute"><parent link="wp"/><child link="wr"/></joint>
+  <link name="wr"/>
+</robot>''')
+    writer = Writer()
+    manager = GravityFeedforwardManager(tmp_path, writer, clock=lambda: 100.0)
+    manager.observe(_control(joint_names=['right_shoulder']))
+    manager.start(_request())
+    assert writer.calls == [{'enabled': True, 'effort_gain': 0.6}]

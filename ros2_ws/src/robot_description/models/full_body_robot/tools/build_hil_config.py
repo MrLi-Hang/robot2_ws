@@ -70,17 +70,21 @@ def hil_transmissions(model, root, actuators, motors, motor_limits):
         outputs = group['joints']
         inputs = [f'motor_{number:02}' for number in group['motor_numbers']]
         direct = motors[inputs[0]]['joint'] == outputs[0]
-        if outputs[0] not in joints[outputs[1]][2]:
+        reversed_chain = outputs[1] in joints[outputs[0]][2]
+        if not reversed_chain and outputs[0] not in joints[outputs[1]][2]:
             raise ValueError(f'{name}: output hinges must be serial in topology order')
         parameters = {'direct_first': '1' if direct else '0'}
         for i, output_name in enumerate(outputs, 1):
             origin, axis, _ = joints[output_name]
+            if reversed_chain:
+                axis = -axis
             parameters[f'joint{i}_origin'] = fmt(origin)
             parameters[f'joint{i}_axis'] = fmt(axis)
         for i, (input_name, number) in enumerate(zip(inputs, group['motor_numbers']), 1):
             actuator = actuators[number-1]
             input_joint = motors[input_name]['joint']
-            parameters[f'motor{i}_bounds'] = actuator.get('ctrlrange')
+            lo, hi = map(float, actuator.get('ctrlrange').split())
+            parameters[f'motor{i}_bounds'] = f'{lo - 0.10:.6g} {hi + 0.10:.6g}'
             if direct and i == 1:
                 continue
             tendon_name = config['flanges'][actuator.get('name')]
@@ -90,9 +94,15 @@ def hil_transmissions(model, root, actuators, motors, motor_limits):
             ball, ball_parents = sites[tendon[0].get('site')]
             platform, platform_parents = sites[tendon[1].get('site')]
             origin, axis, input_parents = joints[input_joint]
-            if (not ball_parents or ball_parents[-1] != input_joint
-                    or outputs[1] not in platform_parents
-                    or any(output in input_parents for output in outputs)):
+            if reversed_chain:
+                topology_ok = (bool(ball_parents) and ball_parents[-1] == input_joint
+                               and outputs[0] in input_parents
+                               and outputs[0] not in platform_parents)
+            else:
+                topology_ok = (bool(ball_parents) and ball_parents[-1] == input_joint
+                               and outputs[1] in platform_parents
+                               and not any(output in input_parents for output in outputs))
+            if not topology_ok:
                 raise ValueError(f'{name}: unsupported motor/platform topology')
             for key, value in [('origin', origin), ('axis', axis), ('ball', ball), ('platform', platform)]:
                 parameters[f'motor{i}_{key}'] = fmt(value)
@@ -181,7 +191,7 @@ def control_urdf(model, motor_limits):
     return ET.tostring(robot, encoding='unicode') + '\n'
 
 
-def build(model, output, motor_types=None):
+def build(model, output, motor_types=None, torque_sim=False):
     model, output = Path(model), Path(output)
     inferred, evidence = cad_motor_types(model)
     motor_types = inferred if motor_types is None else motor_types
@@ -214,7 +224,12 @@ def build(model, output, motor_types=None):
         lower, upper = map(float, actuator.get('ctrlrange').split())
         name, joint = f'motor_{node:02}', actuator.get('joint')
         motor_limits[joint] = (lower, upper, float(parameters['rated_speed_rad_s']), torque)
-        command = {'kp': 0.008, 'kd': 1.0} if vaxor else {'kp': 30.0, 'kd': 1.0}
+        if vaxor:
+            command = {'kp': 0.008, 'kd': 1.0}
+        elif motor_type == 'cerb_r48_101':
+            command = {'kp': 120.0, 'kd': 2.5}
+        else:
+            command = {'kp': 120.0, 'kd': 3.0}
         motors[name] = {'id': node, 'joint': joint, 'type': motor_type, 'bus': 'arm', 'command': command}
         profile_name = f'{motor_type}_{node:02}'
         plant = {'kp': command['kp'], 'kd': command['kd']}
@@ -240,23 +255,30 @@ def build(model, output, motor_types=None):
     (output / 'config').mkdir(parents=True, exist_ok=True)
     driver = {'motor_hardware': {'motor_specs_file': os.path.relpath(specs_path, output / 'config'),
                                 'buses': {'arm': {'transport': 'socketcan', 'interface': 'can0'}}, 'motors': motors}}
+    sim_driver = copy.deepcopy(driver)
+    if torque_sim:
+        sim_driver['motor_hardware']['transmissions_file'] = 'transmissions.simulation.yaml'
     host_driver = copy.deepcopy(driver)
     host_driver['motor_hardware'].update(transmissions_file='transmissions.hil.yaml',
                                         coupled_limits_file='coupled_limits.hil.yaml', hil_input_fallback=True)
     position_config = json.loads(root.find('custom/text[@name="robot_sim_joint_position"]').get('data'))
     coupled_limits = {key: position_config[key] for key in ('joint_limits', 'coupled_limits')}
-    topology = {'simulation': {'model': 'full_body_robot', 'mujoco_model': 'full_body_robot.xml', 'control_mode': 'position',
-                              'cad_motor_evidence': evidence, 'timing': {'control_hz': 100, 'vaxor_feedback_hz': 50, 'command_timeout_ms': 150},
-                              'driver_timing': {'feedback_timeout_s': 0.5}, 'profiles': profiles, 'motors': mappings}}
-    for filename, document in [('motor_driver.simulation.yaml', driver), ('simulation_topology.yaml', topology),
+    topology = {'simulation': {'model': 'full_body_robot',
+                               'mujoco_model': 'full_body_robot.torque.xml' if torque_sim else 'full_body_robot.xml',
+                               'control_mode': 'effort' if torque_sim else 'position',
+                               'cad_motor_evidence': evidence, 'timing': {'control_hz': 100, 'vaxor_feedback_hz': 50, 'command_timeout_ms': 150},
+                               'driver_timing': {'feedback_timeout_s': 0.5}, 'profiles': profiles, 'motors': mappings}}
+    for filename, document in [('motor_driver.simulation.yaml', sim_driver), ('simulation_topology.yaml', topology),
                                ('motor_driver.hil.yaml', host_driver),
                                ('coupled_limits.hil.yaml', coupled_limits),
                                ('transmissions.hil.yaml', {'transmissions': transmissions})]:
-        (output / 'config' / filename).write_text('# 仅供隔离总线 HIL；型号取自 CAD，输入轴取自 MJCF，不用于真机。\n' + yaml.safe_dump(document, allow_unicode=True, sort_keys=False))
+        header = '# 仅供全机力矩仿真 HIL；型号取自 CAD，输入轴直接映射 full_body_robot.torque.xml 电机轴。\n' if torque_sim and filename in ('motor_driver.simulation.yaml', 'simulation_topology.yaml') else '# 仅供隔离总线 HIL；型号取自 CAD，输入轴取自 MJCF，不用于真机。\n'
+        (output / 'config' / filename).write_text(header + yaml.safe_dump(document, allow_unicode=True, sort_keys=False))
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, default=MODEL)
+    parser.add_argument('--torque', action='store_true', help='Emit torque simulation metadata in simulation_topology.yaml and motor_driver.simulation.yaml')
     args = parser.parse_args()
-    build(MODEL, args.output)
+    build(MODEL, args.output, torque_sim=args.torque)

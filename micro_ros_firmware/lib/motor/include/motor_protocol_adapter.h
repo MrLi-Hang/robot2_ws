@@ -34,6 +34,7 @@ extern "C" {
 #define MOTOR_PROTOCOL_LIMIT_POS_MAX (1UL << 1) // 软件限位上限钳制
 #define MOTOR_PROTOCOL_LIMIT_VEL (1UL << 2)     // 速度钳制（预留）
 #define MOTOR_PROTOCOL_LIMIT_EFFORT (1UL << 3)  // 扭矩超峰值钳制
+#define MOTOR_PROTOCOL_LIMIT_SPRING (1UL << 4)  // 弹簧位置偏差预算钳制
 
 // 能力标志（Profile 与 adapter 声明共同消费）。
 #define MOTOR_PROTOCOL_CAP_MODE_MIT (1UL << 0)
@@ -126,6 +127,8 @@ typedef struct {
   // 线协议量程上移不等于允许把增益也放到设备满量程。
   float kp_max;
   float kd_max;
+  // VAXOR 等电流增益协议：Kp_wire → 电流增益 kact(A/rad) 的换算系数（0 = Kp 已为关节侧 Nm/rad）。
+  float kp_current_gain_scale;
   uint32_t capability_flags;       // MOTOR_PROTOCOL_CAP_*
 } motor_protocol_model_profile_t;
 
@@ -195,7 +198,9 @@ typedef enum {
   // 警告：设备写 Flash 会阻塞控制循环，时长未经实测。
   MOTOR_PROTOCOL_CONFIG_SAVE_DEVICE_FLASH = 14U,
   MOTOR_PROTOCOL_CONFIG_SET_T_MAX = 15U,
-  MOTOR_PROTOCOL_CONFIG_SET_NODE_ID = 16U
+  MOTOR_PROTOCOL_CONFIG_SET_NODE_ID = 16U,
+  MOTOR_PROTOCOL_CONFIG_SET_KP_MAX = 17U,
+  MOTOR_PROTOCOL_CONFIG_SET_KD_MAX = 18U
 } motor_protocol_config_kind_t;
 
 typedef enum {
@@ -221,6 +226,7 @@ typedef struct {
   uint8_t mode; // SET_MODE
   float kp;     // SET_GAINS
   float kd;
+  float max_spring_torque_nm; // SET_POLICY：>0 启用，0 关闭，-1 保持原值
   motor_protocol_position_limits_t position_limits; // SET_POSITION_LIMITS（rad）
   float max_velocity_rad_s; // SET_VELOCITY_LIMIT（关节侧 rad/s）
   float max_torque_nm;      // SET_TORQUE_LIMIT（关节侧 N·m）
@@ -230,6 +236,8 @@ typedef struct {
   uint32_t direction_raw;
   uint32_t t_max_raw;
   uint16_t new_node_id;
+  uint32_t kp_max_raw;
+  uint32_t kd_max_raw;
   // SET_POLICY：代数必须严格前进才受理「从未武装到武装」的迁移（防周期重发
   // 自动复权）。其余 kind 忽略本字段。
   uint32_t policy_generation;
@@ -237,8 +245,8 @@ typedef struct {
   // （内核判 UNPROTECTED_UNCONFIRMED）；保护为开或状态未知时本字段无作用。
   bool confirm_unprotected;
   // SAVE_DEVICE_FLASH：待保存的槽位位图。只含**有厂家保存码**的槽位才有意义
-  // （位置上下限 + 速度/力矩限值）；保护开关与方向是易失对象，无保存码。
-  uint8_t save_slots;
+  // （位置上下限 + 速度/力矩限值 + kp_max/kd_max）；保护开关与方向是易失对象，无保存码。
+  uint16_t save_slots;
 } motor_protocol_config_request_t;
 
 // 设备端参数槽位（顺序是内核影子/固件记录/比对的契约，勿重排；前四槽与
@@ -254,16 +262,21 @@ typedef struct {
 #define MOTOR_PROTOCOL_PARAM_SLOT_DIRECTION 5U // 0x2541
 #define MOTOR_PROTOCOL_PARAM_SLOT_T_MAX 6U
 #define MOTOR_PROTOCOL_PARAM_SLOT_NODE_ID 7U
-#define MOTOR_PROTOCOL_PARAM_SLOT_COUNT 8U
+#define MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX 8U
+#define MOTOR_PROTOCOL_PARAM_SLOT_KD_MAX 9U
+#define MOTOR_PROTOCOL_PARAM_SLOT_COUNT 10U
 
-// 有厂家保存码（0x2539）的槽位：位置上下限（码 4/2）+ 速度、力矩限值（码 1）。
+// 有厂家保存码（0x2539）的槽位：位置上下限（码 4/2）+ 速度、力矩限值与 t_max/kp_max/kd_max（码 1）。
 // 保护开关与方向**不在内**——易失对象，厂家没给保存码，靠上电归一从记录重建
 // （见 docs/plans/active/boot-normalize-design.md）。
 #define MOTOR_PROTOCOL_PARAM_SAVE_SLOTS_MASK \
-  ((uint8_t)((1U << MOTOR_PROTOCOL_PARAM_SLOT_POS_MIN) |  \
+  ((uint16_t)((1U << MOTOR_PROTOCOL_PARAM_SLOT_POS_MIN) |  \
   (1U << MOTOR_PROTOCOL_PARAM_SLOT_POS_MAX) |  \
   (1U << MOTOR_PROTOCOL_PARAM_SLOT_VEL_MAX) |  \
-  (1U << MOTOR_PROTOCOL_PARAM_SLOT_TORQUE_MAX)))
+  (1U << MOTOR_PROTOCOL_PARAM_SLOT_TORQUE_MAX) |  \
+  (1U << MOTOR_PROTOCOL_PARAM_SLOT_T_MAX) |  \
+  (1U << MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX) |  \
+  (1U << MOTOR_PROTOCOL_PARAM_SLOT_KD_MAX)))
 
 // REFRESH_PARAMS 每阶段回填载荷（读缓冲按阶段顺序追加，每阶段一个）。
 // raw = 设备端原值（cnt / 电机端 RPM / 电机端 mA），value_si = 关节侧换算值
@@ -407,7 +420,7 @@ const motor_protocol_adapter_t *const *motor_protocol_adapter_registry(
 
 // 仅内置 CERB 实例要求已知且非零的 T_MAX；结构副本保持非 CERB 语义。
 bool motor_protocol_adapter_allows_motion(
-    const motor_protocol_adapter_t *adapter, uint8_t raw_present, uint32_t t_max_raw);
+    const motor_protocol_adapter_t *adapter, uint16_t raw_present, uint32_t t_max_raw);
 // 设备方向/保存仅允许内置 CERB 实例；运行状态门禁仍由内核检查。
 bool motor_protocol_adapter_allows_driver_config(
     const motor_protocol_adapter_t *adapter);

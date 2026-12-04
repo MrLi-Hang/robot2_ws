@@ -54,3 +54,22 @@ python3 ros2_ws/src/micro_ros_agent/tools/build_usbcanfd_compat.py
 它在原厂库旁生成 `libcontrolcanfd_robot2.so`，后端默认优先加载；原厂库不被覆盖。自定义 SDK 路径可作为脚本参数传入，并将生成的兼容库路径传给 `ROBOT2_CONTROLCANFD_LIB` / `--usbcanfd-library`。兼容层只在查询确认当前配置与请求相同时跳过重复设置；真实配置变更仍调用原厂实现，查询失败则中止打开。它以本地动态库作用域加载，不使用全局 `LD_PRELOAD`。如果此前已经握手超时，安装兼容层后需拔掉分析仪 USB 约 5 秒再插回，清除设备异常状态；单纯重启后端不能恢复。
 
 后端保持一份控制 socket。`status` 返回逐节点 `bus` 和逐路状态、SYNC 计数、丢帧计数及错误；多路 `add` 命令须带 `bus`，`remove/link` 按全局唯一 ID 路由。一路运行期 I/O 故障只停止该路；其他路继续服务，故障端点在后端整体停止时统一关闭，重新启用故障路需停止并重新启动后端。旧单路参数保持兼容。
+
+## 整机力矩 MuJoCo 仿真（MCU MIT 指令换算）
+
+`full_body_robot` 的 `simulation_topology.yaml` 已配置为 `control_mode: effort` 并加载 `full_body_robot.torque.xml`（含重力与实测阻尼/摩擦）。MCU 下发的 MIT 指令在 `fdcan_motor_sim.py` 内换算为关节力矩后通过 `/arm_effort_controller/commands` 驱动 MuJoCo：
+
+- **换算公式**：`tau = kp_eff * (pos_cmd - pos_fb) + kd_eff * (vel_cmd - vel_fb) + tau_ff`，经传动方向/减速比映射后下发；VAXOR 增益按电机侧协议标度换算到关节侧并做离散稳定性限幅。
+- **逐电机物理限幅**：解码满量程（如 CERB MIT ±300 N·m）与物理峰值分离，实际出力按型号库 `peak_torque_nm` 钳位（R58 45 N·m、R48 11 N·m、VAXOR 1.8 N·m），命令断流超过 `0.5 s` 自动清零。
+- **启动示例（SLCAN 接真实 MCU 或伪终端；无界面环境加 `headless:=true`）**：
+
+```bash
+source /opt/ros/humble/setup.bash
+source ros2_ws/install/setup.bash
+ros2 launch robot_sim simulation.launch.py \
+  controller_mode:=firmware transport:=slcan sim_tty:=/dev/ttyACM0 \
+  backend:=mujoco model:=full_body_robot headless:=false
+```
+
+无硬件端到端闭环测试：`python3 -m pytest -v ros2_ws/src/robot_sim/test/test_mujoco_mit_torque_loop.py`。
+

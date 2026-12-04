@@ -39,8 +39,8 @@ CAD_DIFF_LIMITS = {
     'right_scapula_roll': (-0.226893, 0.069813),
     'left_wrist_pitch': (-0.628319, 0.628319),
     'left_wrist_roll': (-0.226893, 0.226893),
-    'right_wrist_pitch': (-0.226893, 0.226893),
-    'right_wrist_roll': (-0.628319, 0.558505),
+    'right_wrist_pitch': (-0.628319, 0.628319),
+    'right_wrist_roll': (-0.226893, 0.226893),
 }
 
 
@@ -74,7 +74,15 @@ def main() -> int:
 
     root = ET.parse(MJCF_PATH).getroot()
     cfg = json.loads(root.find("custom/text[@name='robot_sim_joint_position']").get('data'))
+    cfg['coupled_limits'] = {}
+    for jn, bounds in CAD_DIFF_LIMITS.items():
+        cfg['joint_limits'][jn] = [float(bounds[0]), float(bounds[1])]
     mj_model = mujoco.MjModel.from_xml_path(str(MJCF_PATH))
+    for act_id in range(mj_model.nu):
+        aname = mj_model.actuator(act_id).name
+        if aname in cfg.get('flanges', {}):
+            mj_model.actuator_ctrlrange[act_id] = [-math.pi, math.pi]
+            mj_model.jnt_range[mj_model.actuator_trnid[act_id, 0]] = [-math.pi, math.pi]
     jpt = JointPositionTargets(mj_model, cfg)
     data = mujoco.MjData(mj_model)
     joint_list = list(jpt.joints)

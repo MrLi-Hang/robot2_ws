@@ -577,3 +577,33 @@ def test_bench_gravity_gain_forwards_effort_gain(tmp_path):
         'bench_msgs/srv/SetGravityFeedforwardGain',
         {'effort_gain': 0.5},
     )]
+
+
+def test_control_parameters_allows_gravity_controller(tmp_path):
+    gw = MockRosGateway()
+    gw.start()
+    calls = []
+
+    def _fake_service(service_name, service_type, payload, timeout_s=5.0):
+        calls.append((service_name, service_type, payload))
+        return {'result': {'successful': True, 'reason': ''}}
+
+    gw.call_service = _fake_service
+    app = create_app(ros_gateway=gw, web_root=tmp_path, motion_data_dir=tmp_path)
+    with TestClient(app) as client:
+        lease = client.post('/api/control/lease/acquire', json={'client_id': 'c1'}).json()
+        res = client.post(
+            '/api/control/parameters',
+            json={
+                'node': '/host_control/gravity_controller',
+                'parameters': [{'name': 'joint_effort_gains.waist_yaw', 'value': {'type': 3, 'double_value': 1.2}}],
+            },
+            headers={'X-Client-Id': 'c1', 'X-Lease-Token': lease['token']},
+        )
+        assert res.status_code == 200
+        assert res.json()['ok'] is True
+    assert calls == [(
+        '/host_control/gravity_controller/set_parameters_atomically',
+        'rcl_interfaces/srv/SetParametersAtomically',
+        {'parameters': [{'name': 'joint_effort_gains.waist_yaw', 'value': {'type': 3, 'double_value': 1.2}}]},
+    )]

@@ -200,6 +200,7 @@ void agent_gate_step(agent_control_gate_t *gate, control_mailbox_t *mailbox,
         policy.targets[i].kp = policy_in.targets[i].kp;
         policy.targets[i].kd = policy_in.targets[i].kd;
         policy.targets[i].confirm_unprotected = policy_in.targets[i].confirm_unprotected;
+        policy.targets[i].max_spring_torque_nm = policy_in.targets[i].max_spring_torque_nm;
         enables |= policy.targets[i].enabled;
       }
       if (enables && gate->link.authorized &&

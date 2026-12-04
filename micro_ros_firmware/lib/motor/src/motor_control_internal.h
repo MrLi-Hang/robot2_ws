@@ -55,6 +55,7 @@ typedef struct {
   bool has_kp_kd;
   float kp;
   float kd;
+  float max_spring_torque_nm; // 独立弹簧力矩上限（0 = 关闭）
   bool has_soft_limits; // 仅 Vaxor（软件限位，打包前钳制——ARD §26.1）
   float soft_min_rad;
   float soft_max_rad;
@@ -111,21 +112,21 @@ typedef struct {
   // 把系数错误一起吞掉，见 motor_protocol_adapter.h 的 param_* 契约）。
   uint32_t dev_raw[MOTOR_PROTOCOL_PARAM_SLOT_COUNT];
   float dev_si[MOTOR_PROTOCOL_PARAM_SLOT_COUNT]; // 同槽位的关节侧换算值
-  uint8_t dev_raw_present; // 位图 = 1u << slot
+  uint16_t dev_raw_present; // 位图 = 1u << slot
   // REFRESH_PARAMS 事务回读暂存：adapter 按阶段追加一个
   // motor_protocol_param_stage_t（原值 + 关节侧换算值）。
   motor_protocol_param_stage_t refresh_stages[MOTOR_PROTOCOL_PARAM_SLOT_COUNT];
   uint8_t refresh_count;
   // 本次回读已落袋的槽位位图。成功收尾才提交到 dev_raw_present——半途失败
   // （超时/中止）不得让位图声称某些槽位有新值，否则比对会拿半份数据下结论。
-  uint8_t refresh_slots;
+  uint16_t refresh_slots;
   // 固件记录（Flash 投影）：上电比对的基准，也是电机未上线时页面的回落值。
   bool record_valid;
   // 设备参数基线来自 W25 原值或上层写事务（request_id bit31=0）。
   // 自动归一不建立基线；record_valid 仅表示记录结构有内容。
   bool record_established;
   uint32_t record_raw[MOTOR_PROTOCOL_PARAM_SLOT_COUNT];
-  uint8_t record_raw_present;
+  uint16_t record_raw_present;
   // 记录的关节侧换算值（与 record_raw 同槽位索引）。比对一律比 raw（系数配错时
   // 两边一起错、比对恒通过），这份 SI 只供页面显示"固件这一行"——两行必须同
   // 单位才可比。来源两处：W25 套用（blob 已存 SI）与写事务收尾（事务请求本身
@@ -136,7 +137,7 @@ typedef struct {
   // 含易失槽（保护开关 / 方向）：它们没有保存码，但**记录**要落 W25 才能生效
   //（方向尤其——上电归一的方向值就是从记录读的），所以照样置脏。
   // 写事务成功时置位；驱动板保存不清此位，只有 MCU 记录真正持久化后才清。
-  uint8_t record_dirty_slots;
+  uint16_t record_dirty_slots;
   bool boot_record_offered; // 本会话已把 Flash 记录（或"无记录"）告知本表项
   // 上电参数核对结论，仅报告，不限制运动。
   motor_control_dev_init_t dev_init;
@@ -297,7 +298,7 @@ void motor_control_set_default_device_shadow(motor_control_entry_t *entry);
 
 // 记录与设备回读逐槽位比对（设备端原值）。返回值 = 不一致槽位位图
 // （1u << MOTOR_PROTOCOL_PARAM_SLOT_*；0 = 一致）。参数视图与 DEV_INIT 事件共用。
-uint8_t motor_control_dev_mismatch_mask(const motor_control_entry_t *entry);
+uint16_t motor_control_dev_mismatch_mask(const motor_control_entry_t *entry);
 
 // 策略落地（motor_control_config.c）：SET_POLICY config kind 与批量入口
 // motor_control_apply_policy 共用，避免两条路径的门禁与钳制漂移。

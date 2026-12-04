@@ -1,7 +1,7 @@
 // rosbridge 层：连接、订阅、发布与「等一帧/等序号」工具。
 // 数据写入 store 后 markDirty，由面板渲染；连接状态同步到 body.offline 以禁用写操作。
 import {
-  store, markDirty, DIRTY, chartPush, applyBenchStatus, applyCommandStatus, applyTransmissionStatus, observeTrajectory, resetTrajectory,
+  store, MODEL, markDirty, DIRTY, chartPush, applyBenchStatus, applyCommandStatus, applyTransmissionStatus, observeTrajectory, resetTrajectory,
   jointFeedbackMatchesModel, applyAgentWireStatus,
 } from './store';
 import {
@@ -170,10 +170,13 @@ export async function publishTrajectory(message: Record<string, any>): Promise<b
 }
 
 export async function executeConfig(request: Record<string, any>, timeoutMs = 10000) {
+  const payload = transportMode === 'bff'
+    ? { request, timeout_ms: timeoutMs, model: MODEL }
+    : { request, timeout_ms: timeoutMs };
   const response = await callService(
     '/motor/execute_config',
     'can_bridge_msgs/srv/ExecuteConfig',
-    { request, timeout_ms: timeoutMs },
+    payload,
     timeoutMs + 2000,
   );
   return response?.result || response;
@@ -330,11 +333,13 @@ export function applyDeviceInfo(m: any): void {
       pos_min: e.rec_pos_min, pos_max: e.rec_pos_max,
       vel_limit: e.rec_vel_limit, torque_limit: e.rec_torque_limit,
       limit_protect: safety(e.rec_safety), direction: e.rec_direction, t_max: e.rec_t_max, node_id: e.rec_node_id,
+      kp_max: e.rec_kp_max, kd_max: e.rec_kd_max,
     };
     const dev: Record<string, number> = {
       pos_min: e.dev_pos_min, pos_max: e.dev_pos_max,
       vel_limit: e.dev_vel_limit, torque_limit: e.dev_torque_limit,
       limit_protect: safety(e.dev_safety), direction: e.dev_direction, t_max: e.dev_t_max, node_id: e.dev_node_id,
+      kp_max: e.dev_kp_max, kd_max: e.dev_kd_max,
     };
     const pick: Record<string, number> = {};
     for (const f of Object.keys(rec)) {

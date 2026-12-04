@@ -21,7 +21,9 @@
   X(SET_DIRECTION, 13U)               \
   X(SAVE_DEVICE_FLASH, 14U)             \
   X(SET_T_MAX, 15U)                    \
-  X(SET_NODE_ID, 16U)
+  X(SET_NODE_ID, 16U)                  \
+  X(SET_KP_MAX, 17U)                   \
+  X(SET_KD_MAX, 18U)
 
 #define MOTOR_CONFIG_KIND_ASSERT(name, value)                                \
   static_assert(static_cast<int>(CONTROL_MAILBOX_CONFIG_ ## name) == value,    \

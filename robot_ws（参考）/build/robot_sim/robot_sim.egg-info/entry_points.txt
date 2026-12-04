@@ -1,0 +1,4 @@
+[console_scripts]
+motion_back_node = robot_sim.motion_back_node:main
+mujoco_node = robot_sim.mujoco_node:main
+

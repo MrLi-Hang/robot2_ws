@@ -21,9 +21,9 @@ static const motor_protocol_model_profile_t kProfiles[] = {
     .gear_ratio = 50.0f,
     .gear_efficiency = 0.65f,
     .torque_constant_nm_per_amp = 0.042f,
-    .rated_torque_nm = 0.0f,
-    .peak_torque_nm = 0.0f,
-    .rated_speed_rad_s = 0.0f,
+    .rated_torque_nm = 1.15f,
+    .peak_torque_nm = 1.8f,
+    .rated_speed_rad_s = 4.189f,
     .supply_voltage_v = 15.0f,
     .default_kp = 0.008f,
     .default_kd = 1.0f,
@@ -35,6 +35,7 @@ static const motor_protocol_model_profile_t kProfiles[] = {
     .mit_kd_limit = 0.0f,
     .kp_max = 0.65535f,
     .kd_max = 655.35f,
+    .kp_current_gain_scale = 0.001115f,
     .capability_flags = MOTOR_PROTOCOL_CAP_MODE_MIT |
         MOTOR_PROTOCOL_CAP_LIMIT_SOFTWARE |
         MOTOR_PROTOCOL_CAP_AUTONOMOUS_FEEDBACK,

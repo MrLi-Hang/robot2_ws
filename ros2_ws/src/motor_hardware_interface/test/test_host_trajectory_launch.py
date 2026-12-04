@@ -125,3 +125,19 @@ def test_full_body_hil_missing_control_urdf_is_explicit_error(tmp_path):
     with pytest.raises(ValueError, match='HIL 控制 URDF'):
         module().control_urdf_file('motor_driver.simulation.yaml',
                                    str(tmp_path / 'full_body_robot.standalone.urdf'))
+
+
+def test_gravity_urdf_uses_sibling_physical_urdf_for_hil_outputs(tmp_path):
+    m = module()
+    hil = tmp_path / 'full_body_robot.hil.urdf'
+    phys = tmp_path / 'full_body_robot.urdf'
+    hil.write_text('<robot name="hil"><joint name="waist_pitch" type="revolute"><limit lower="-1" upper="1" velocity="2" effort="10"/></joint><joint name="waist_flange_plus_x" type="revolute"><limit lower="-1" upper="1" velocity="2" effort="10"/></joint></robot>')
+    phys.write_text('<robot name="phys"><joint name="waist_pitch" type="revolute"/></robot>')
+    assert m.gravity_urdf_file(str(hil), ['waist_pitch']) == str(phys.resolve())
+    assert m.gravity_urdf_file(str(hil), ['waist_pitch', 'waist_flange_plus_x']) == str(phys.resolve())
+    assert m.gravity_urdf_file(str(hil), ['waist_flange_plus_x']) == str(hil.resolve())
+    params = m.controller_parameters(
+        ['waist_pitch', 'waist_flange_plus_x'], str(hil), gravity_urdf=str(phys),
+        ignored_gravity_joints=['waist_flange_plus_x'])
+    assert params['/host_control/gravity_controller']['ros__parameters']['ignored_joints'] == [
+        'waist_flange_plus_x']

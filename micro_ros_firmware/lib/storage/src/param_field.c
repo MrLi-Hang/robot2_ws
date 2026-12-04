@@ -11,6 +11,8 @@ bool param_value_ok(param_field_t field, float value, float upper_limit,
   }
   switch (field) {
   case PARAM_FIELD_T_MAX:
+  case PARAM_FIELD_KP_MAX:
+  case PARAM_FIELD_KD_MAX:
   case PARAM_FIELD_NODE_ID:
     if (value < 1.0f || floorf(value) != value ||
         value > (field == PARAM_FIELD_NODE_ID ? 64.0f : 16777215.0f)) return false;

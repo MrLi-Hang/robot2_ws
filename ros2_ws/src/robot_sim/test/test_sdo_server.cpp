@@ -182,3 +182,52 @@ TEST(CerbSdoServer, IdentityCursorResetsOnEachInitiate) {
                             response));
   EXPECT_EQ(std::string(response.begin() + 1, response.begin() + 8), "R58LITE");
 }
+
+TEST(CerbSdoServer, ServesAndValidatesMitScaleAndSaveObjects) {
+  auto motor = cerb_motor("R58LITE_V2", 3325, 13300, 1U, 0U);
+  motor.mit_kp_limit = 2500.0;
+  motor.mit_kd_limit = 500.0;
+  motor.mit_torque_limit_nm = 300.0;
+  auto server = server_with(motor);
+  core::SdoFrame response{};
+
+  ASSERT_TRUE(server.handle(1U, core::SdoFrame{0x40, 0x30, 0x25, 0x00, 0, 0, 0, 0},
+                            response));
+  EXPECT_EQ(sdo_value(response), 1);
+  ASSERT_TRUE(server.handle(1U, core::SdoFrame{0x40, 0x44, 0x25, 0x00, 0, 0, 0, 0},
+                            response));
+  EXPECT_EQ(sdo_value(response), 2500);
+  ASSERT_TRUE(server.handle(1U, core::SdoFrame{0x40, 0x45, 0x25, 0x00, 0, 0, 0, 0},
+                            response));
+  EXPECT_EQ(sdo_value(response), 500);
+  ASSERT_TRUE(server.handle(1U, core::SdoFrame{0x40, 0x46, 0x25, 0x00, 0, 0, 0, 0},
+                            response));
+  EXPECT_EQ(sdo_value(response), 300);
+
+  // 合法写入（0x2544 = 1000）应回 0x60 ack 并上报 SdoWriteEvent。
+  core::SdoWriteEvent written{};
+  ASSERT_TRUE(server.handle(
+      1U, core::SdoFrame{0x23, 0x44, 0x25, 0x00, 0xE8, 0x03, 0, 0}, response,
+      &written));
+  EXPECT_EQ(response, (core::SdoFrame{0x60, 0x44, 0x25, 0x00, 0, 0, 0, 0}));
+  EXPECT_EQ(written.index, 0x2544U);
+  EXPECT_EQ(written.subindex, 0x00U);
+  EXPECT_EQ(written.value, 1000);
+
+  // 越界值（0 或 16777216）须中止，不能覆写原值。
+  ASSERT_TRUE(server.handle(1U, core::SdoFrame{0x23, 0x44, 0x25, 0x00, 0, 0, 0, 0},
+                            response));
+  EXPECT_EQ(response[0], 0x80);
+  ASSERT_TRUE(server.handle(
+      1U, core::SdoFrame{0x23, 0x45, 0x25, 0x00, 0x00, 0x00, 0x00, 0x01},
+      response));
+  EXPECT_EQ(response[0], 0x80);
+  ASSERT_TRUE(server.handle(1U, core::SdoFrame{0x40, 0x44, 0x25, 0x00, 0, 0, 0, 0},
+                            response));
+  EXPECT_EQ(sdo_value(response), 1000);
+
+  // Flash 保存码 0x2539:00 写入回 0x60 ack。
+  ASSERT_TRUE(server.handle(1U, core::SdoFrame{0x23, 0x39, 0x25, 0x00, 1, 0, 0, 0},
+                            response));
+  EXPECT_EQ(response, (core::SdoFrame{0x60, 0x39, 0x25, 0x00, 0, 0, 0, 0}));
+}

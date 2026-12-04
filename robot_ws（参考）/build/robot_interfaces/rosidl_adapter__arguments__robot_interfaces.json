@@ -1,0 +1,6 @@
+{
+  "package_name": "robot_interfaces",
+  "non_idl_tuples": [
+    "/home/lh/work/robot_ws/src/robot_interfaces:msg/JointMITCommand.msg"
+  ]
+}

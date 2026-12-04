@@ -23,5 +23,7 @@ uint8 FIELD_LIMIT_PROTECT=4
 uint8 FIELD_DIRECTION=5
 uint8 FIELD_T_MAX=6
 uint8 FIELD_NODE_ID=7
+uint8 FIELD_KP_MAX=8
+uint8 FIELD_KD_MAX=9
 uint8 field
 float32 value

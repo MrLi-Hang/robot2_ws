@@ -5,6 +5,7 @@
 #include <micro_ros_platformio.h>
 
 #include "dma.h"
+#include "can4_spi.h"
 #include "led_task.h"
 #include "micro_ros_task.h"
 #include "serial_transport.h"
@@ -70,14 +71,9 @@ extern "C" void vApplicationStackOverflowHook(TaskHandle_t pxTask,
   }
 }
 void initialize_system(void) {
-  // PC15 控制扩展口的 VCC_5V。利用已有的 USB 枚举等待，让模块先上电再探测。
-  __HAL_RCC_GPIOC_CLK_ENABLE();
-  HAL_GPIO_WritePin(GPIOC, GPIO_PIN_15, GPIO_PIN_SET);
-  GPIO_InitTypeDef power = {};
-  power.Pin = GPIO_PIN_15;
-  power.Mode = GPIO_MODE_OUTPUT_PP;
-  power.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(GPIOC, &power);
+  // PC15 控制扩展口共享 VCC_5V 轨（当前仅使用 H1 CAN4）：开机默认拉低并释放 SPI3 引脚，
+  // 统一交由 CAN4 初始化/轮询在检测到外接电源 VCC_IN 后再使能，避免仅 USB 供电时无谓耗电。
+  can4_spi_power_set(false);
 
   // 板级 DMA/BDMA 控制器资源（时钟+NVIC，src/board/dma.c）先于一切设备传输初始化；
   // 设备配置归各设备库自持（lib/board（WS2812 驱动） SPI6+BDMA、lib/board（IMU 驱动）SPI2），

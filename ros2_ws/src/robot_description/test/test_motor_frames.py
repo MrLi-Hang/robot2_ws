@@ -7,9 +7,14 @@ import numpy as np
 import pytest
 
 MODEL = Path(__file__).resolve().parents[1] / 'models/half_body_robot'
-SPEC = importlib.util.spec_from_file_location('motor_frames', MODEL / 'tools/build_motor_frames.py')
-frames = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(frames)
+pytestmark = pytest.mark.skipif(
+    not (MODEL / 'tools/build_motor_frames.py').is_file(),
+    reason='half_body_robot removed',
+)
+if (MODEL / 'tools/build_motor_frames.py').is_file():
+    SPEC = importlib.util.spec_from_file_location('motor_frames', MODEL / 'tools/build_motor_frames.py')
+    frames = importlib.util.module_from_spec(SPEC)
+    SPEC.loader.exec_module(frames)
 
 
 def test_frame_basis_is_right_handed_even_for_parallel_reference():

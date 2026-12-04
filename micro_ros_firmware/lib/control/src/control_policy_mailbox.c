@@ -19,7 +19,9 @@ static bool policy_is_valid(const control_policy_snapshot_t *snapshot) {
   for (size_t index = 0U; index < snapshot->target_count; ++index) {
     const control_policy_target_t *target = &snapshot->targets[index];
     if (!isfinite(target->kp) || !isfinite(target->kd) || target->kp < 0.0F ||
-        target->kd < 0.0F) {
+        target->kd < 0.0F || !isfinite(target->max_spring_torque_nm) ||
+        (target->max_spring_torque_nm < 0.0F &&
+         target->max_spring_torque_nm != CONTROL_POLICY_SPRING_TORQUE_KEEP)) {
       return false;
     }
     for (size_t previous = 0U; previous < index; ++previous) {

@@ -6,6 +6,11 @@ Import("env")  # noqa: F821  (SCons 注入)
 
 import os
 import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, os.path.join(env["PROJECT_DIR"], "tools"))  # noqa: F821
+import patch_uxr_heartbeat
 
 # meta 里被本脚本校验的宏（顺序即报错顺序）。STREAM_HISTORY 单独处理——它的
 # 生成逻辑带条件分支，不是简单比对数字。
@@ -117,12 +122,14 @@ def _check():
         with open(uxr_config_path, "r", encoding="utf-8", errors="replace") as handle:
             uxr_text = handle.read()
         mtu_match = re.search(r"^#define\s+UXR_CONFIG_CUSTOM_TRANSPORT_MTU\s+(\d+)", uxr_text, re.M)
-        if mtu_match is not None and int(mtu_match.group(1)) < required_mtu:
+        if mtu_match is not None and int(mtu_match.group(1)) != required_mtu:
             _fail(
                 "micro-ROS 库配置不符：UXR_CONFIG_CUSTOM_TRANSPORT_MTU = %d（meta 要求 %d）"
                 % (int(mtu_match.group(1)), required_mtu),
                 "  %s\n\n%s" % (uxr_config_path, REPAIR_GUIDANCE),
             )
+
+    _check_heartbeat_patch()
 
     # --- STREAM_HISTORY：结构校验（input/output 必须成对） ---
     required_stream = expected.get(STREAM_HISTORY_MACRO)
@@ -144,12 +151,31 @@ def _check():
     ):
         _fail(
             "micro-ROS 库配置不符：可靠轨迹输入缓冲未按预期生成",
-            "  需要 input/output stream history = %d（各 8 KiB，512B MTU）。\n"
+            "  需要 input/output stream history = %d。\n"
             "  当前生成头：%s\n\n"
-            "这会让 MotorTrajectory 的可靠分片在到达 MCU 前失败或使会话异常。\n"
             "（上游要求 input/output 成对配置；只给 INPUT 会静默回退到默认 4。）\n\n%s"
             % (required_stream, config_path, REPAIR_GUIDANCE),
         )
 
 
+def _check_heartbeat_patch(*_args, **_kwargs):
+    pio_root = Path(_libmicroros_dir()).parent
+    uxr_src = pio_root / patch_uxr_heartbeat.RELATIVE_SOURCE
+    lib_a = pio_root / "libmicroros" / "libmicroros.a"
+    if not uxr_src.exists():
+        return
+    if not patch_uxr_heartbeat.is_patched(uxr_src):
+        _fail(
+            "micro-ROS 库未包含可靠流心跳修复（1ms 轮询下 HEARTBEAT 永不发送）",
+            "  未修补源码：%s\n\n%s" % (uxr_src, REPAIR_GUIDANCE),
+        )
+    if lib_a.exists() and lib_a.stat().st_mtime < uxr_src.stat().st_mtime:
+        _fail(
+            "micro-ROS 静态库早于心跳补丁源码，尚未重新编译打包",
+            "  源码：%s\n  静态库：%s\n\n%s" % (uxr_src, lib_a, REPAIR_GUIDANCE),
+        )
+
+
 _check()
+# 干净构建时 pre 脚本阶段尚无 build/mcu/src；在链接 ELF 前再复检一次，杜绝链接未打补丁的库。
+env.AddPreAction("$BUILD_DIR/${PROGNAME}.elf", _check_heartbeat_patch)  # noqa: F821

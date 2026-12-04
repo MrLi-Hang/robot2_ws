@@ -84,7 +84,11 @@ export interface LeaseState {
 }
 
 export interface NodeParametersRequest {
-  node: "/bench_manager" | "/workbench_control" | "/firmware_topic_bridge";
+  node:
+    | "/bench_manager"
+    | "/workbench_control"
+    | "/firmware_topic_bridge"
+    | "/host_control/gravity_controller";
   parameters: Record<string, unknown>[];
 }
 

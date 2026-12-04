@@ -62,7 +62,8 @@ void test_blob_v3_layout_size() {
   assert(reinterpret_cast<uint8_t *>(&rec.mit_pos_limit_rad) - reinterpret_cast<uint8_t *>(&rec) == 84);
   assert(reinterpret_cast<uint8_t *>(&rec.profile_version) - reinterpret_cast<uint8_t *>(&rec) == 96);
   assert(sizeof(rec.device_raw) == 32U);
-  assert(sizeof(rec.reserved) == 23U);
+  assert(sizeof(rec.device_raw_ext) == 8U);
+  assert(sizeof(rec.reserved) == 12U);
 }
 
 void test_blob_roundtrip_and_crc() {
@@ -175,7 +176,7 @@ void test_blob_device_raw_roundtrip() {
 void test_blob_device_raw_safety_slots() {
   static uint8_t storage[PARAM_STORE_BLOB_SIZE];
   param_store_blob_t *blob = param_store_blob_reset(storage, sizeof(storage));
-  assert(PARAM_DEVICE_SLOT_COUNT == 8U);
+  assert(PARAM_DEVICE_SLOT_COUNT == 10U);
   assert(PARAM_DEVICE_SLOT_COUNT == MOTOR_PROTOCOL_PARAM_SLOT_COUNT);
   assert(PARAM_DEVICE_SLOT_SAFETY == MOTOR_PROTOCOL_PARAM_SLOT_SAFETY);
   assert(PARAM_DEVICE_SLOT_DIRECTION == MOTOR_PROTOCOL_PARAM_SLOT_DIRECTION);
@@ -202,8 +203,14 @@ void test_blob_device_raw_safety_slots() {
   assert(!param_store_blob_set_device_raw(
       blob, 7, (param_device_slot_t)(PARAM_DEVICE_SLOT_COUNT + 1), 1U));
   assert(!param_store_blob_get_device_raw(blob, 7, PARAM_DEVICE_SLOT_COUNT, &raw));
-  // device_raw_present 是 u8：满位图 0x3F 不溢出。
-  assert(param_store_blob_device_raw_present(blob, 7) <= 0x3FU);
+  // device_raw_present 是 u16：满位图 0x3FF 不溢出；也验证槽 8/9 读写与 CRC。
+  assert(param_store_blob_set_device_raw(blob, 7, PARAM_DEVICE_SLOT_KP_MAX, 2500U));
+  assert(param_store_blob_set_device_raw(blob, 7, PARAM_DEVICE_SLOT_KD_MAX, 500U));
+  assert(param_store_blob_get_device_raw(blob, 7, PARAM_DEVICE_SLOT_KP_MAX, &raw) && raw == 2500U);
+  assert(param_store_blob_get_device_raw(blob, 7, PARAM_DEVICE_SLOT_KD_MAX, &raw) && raw == 500U);
+  assert(param_store_blob_device_raw_present(blob, 7) <= 0x3FFU);
+  param_store_blob_finalize(blob, 1U);
+  assert(param_store_blob_validate(blob));
 }
 
 // v1 迁移至当前版本，保留增益/限值；设备原值位图清零，上电时无可比基准。
@@ -457,7 +464,7 @@ static void test_param_value_ok_direction() {
 
   // direction 必须落在 param_field_t 的末位——present 位图与 device_raw 槽序是
   // 契约（追加在 COUNT 前，不重排既有字段）。不重排这件事没有类型保护，靠这条钉住。
-  assert(PARAM_FIELD_NODE_ID == PARAM_FIELD_COUNT - 1);
+  assert(PARAM_FIELD_KD_MAX == PARAM_FIELD_COUNT - 1);
 }
 
 int main() {

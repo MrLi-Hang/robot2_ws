@@ -51,6 +51,8 @@ public:
 
   SafetySnapshot safety_state() const { return safety_.snapshot(); }
   const SystemConfig &config() const noexcept { return config_; }
+  bool update_cerb_mit_scale(unsigned motor_id, uint16_t sdo_index,
+                             double value);
 
 private:
   protocol::MotorCommand to_joint_command(

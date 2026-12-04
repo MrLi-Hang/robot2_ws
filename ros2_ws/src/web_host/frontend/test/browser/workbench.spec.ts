@@ -1269,8 +1269,10 @@ test('真实缺失参数不显示已核对，手动读取使用只读回读并�
   fixture.sendFeedback('/motor/device_param_report', {count: 1, entries: [{motor_id: 1,
     dev_init_state: 3, mismatch_mask: 3, rec_pos_min: -Math.PI, rec_pos_max: 3,
     rec_vel_limit: 3.44, rec_torque_limit: 5, rec_safety: 0, rec_direction: 0, rec_t_max: 300, rec_node_id: 1,
+    rec_kp_max: 2500, rec_kd_max: 500,
     dev_pos_min: -Math.PI, dev_pos_max: Math.PI, dev_vel_limit: 3.44,
-    dev_torque_limit: 5, dev_safety: 0, dev_direction: 0, dev_t_max: 300, dev_node_id: 1}]});
+    dev_torque_limit: 5, dev_safety: 0, dev_direction: 0, dev_t_max: 300, dev_node_id: 1,
+    dev_kp_max: 2500, dev_kd_max: 500}]});
   await expect(page.locator('#paramSummary')).toHaveCount(0);
   await expect(page.getByLabel('位置上限（rad）', {exact: true})).toHaveAttribute('title', /记录 3.*驱动板 3.141593/);
   await expect(page.getByLabel('位置上限（rad）', {exact: true})).toHaveValue('3.141593');
@@ -1295,7 +1297,7 @@ test('旧状态夹具清错请求使用同步MCU时间，失败回执不显示�
   expect(requests()).toHaveLength(1);expect(fixture.errors).toEqual([]);
 });
 
-test('ID与T_max保持只读，驱动板保存需有效失能状态', async ({page}) => {
+test('ID保持只读，T_max与驱动板保存需有效失能状态', async ({page}) => {
   const fixture = await connectFixture(page);
   await page.goto('/workbench/#/teach');
   await expect.poll(()=>fixture.connections.count).toBe(1);
@@ -1303,7 +1305,8 @@ test('ID与T_max保持只读，驱动板保存需有效失能状态', async ({pa
     rec_node_id:1,rec_t_max:300,rec_pos_min:-1,rec_pos_max:1,rec_vel_limit:2,rec_torque_limit:3,rec_safety:0,rec_direction:0}]});
   const panel=page.locator('[data-workbench-panel="deviceParams"]');
   await expect(panel.getByLabel('电机 ID',{exact:true})).toHaveAttribute('readonly','');
-  await expect(panel.getByLabel('T_max（N·m）',{exact:true})).toHaveAttribute('readonly','');
+  await expect(panel.getByLabel('T_max（N·m）',{exact:true})).toBeDisabled();
+  await expect(panel.locator('[data-settmax="1"]')).toBeDisabled();
   await expect(panel.locator('[data-dir],[data-setlim]')).toHaveCount(0);
   await expect(panel.getByRole('button',{name:'设零',exact:true})).toBeDisabled();
   await expect(panel.getByRole('button',{name:'保存电机参数',exact:true})).toBeDisabled();
@@ -1316,7 +1319,7 @@ test('所选电机失能后可设零，取消不发送，设备终态才显示�
   await page.goto('/workbench/#/teach');
   await expect.poll(()=>fixture.connections.count).toBe(1);
   fixture.sendFeedback('/motor/device_param_report',{count:2,entries:[8,9].map(motor_id=>({motor_id,
-    rec_node_id:motor_id,rec_t_max:300,rec_pos_min:-1,rec_pos_max:1,rec_vel_limit:2,
+    rec_node_id:motor_id,rec_t_max:300,rec_kp_max:2500,rec_kd_max:500,rec_pos_min:-1,rec_pos_max:1,rec_vel_limit:2,
     rec_torque_limit:3,rec_safety:1,rec_direction:0}))});
   fixture.sendFeedback('/control/status',{data:JSON.stringify({model:'half_body_robot',
     joint_names:['joint_link8','joint_link9'],mode:'stopped',active_controllers:[],pending_goal_ids:[],
@@ -1725,7 +1728,7 @@ test('方向设置与驱动板保存仅针对失能单电机', async ({page}) =>
   fixture.sendFeedback('/motor/topology',{entries:[8,9].map(motor_id=>({motor_id,protocol:1,
     online:true,model_name:'cerb_r48_101',bus_index:0,lifecycle:3}))});
   fixture.sendFeedback('/motor/device_param_report',{count:2,entries:[8,9].map(motor_id=>({motor_id,
-    rec_node_id:motor_id,rec_t_max:300,rec_pos_min:-1,rec_pos_max:1,rec_vel_limit:2,
+    rec_node_id:motor_id,rec_t_max:300,rec_kp_max:2500,rec_kd_max:500,rec_pos_min:-1,rec_pos_max:1,rec_vel_limit:2,
     rec_torque_limit:3,rec_safety:1,rec_direction:0}))});
   fixture.sendFeedback('/control/status',{data:JSON.stringify({model:'half_body_robot',joint_names:['joint_link8','joint_link9'],
     mode:'stopped',feedback_fresh:true,controllers_ready:true,gravity_enabled:false,effort_gain:1,active_controllers:[],pending_goal_ids:[],
@@ -1763,9 +1766,16 @@ test('方向设置与驱动板保存仅针对失能单电机', async ({page}) =>
   await expect(page.locator('#paramResult')).toContainText('已完成发送驱动板保存指令');
   await expect(page.locator('#paramResult')).not.toContainText('保存成功');
   fixture.sendFeedback('/motor/topology',{entries:[{motor_id:8,protocol:2,online:true,model_name:'vaxor_z550',lifecycle:3}]});
-  await expect(set).toBeDisabled();await expect(save).toBeDisabled();
+  await expect(set).toHaveCount(0);
+  await expect(page.locator('[data-tmax="8"]')).toHaveCount(0);
+  await expect(page.locator('[data-kpmax="8"]')).toHaveCount(0);
+  await expect(page.locator('[data-kdmax="8"]')).toHaveCount(0);
+  await expect(page.locator('[data-clearfault="8"]')).toHaveCount(0);
+  await expect(save).toHaveCount(0);
+  await expect(page.locator('[data-zero="8"]')).toBeVisible();
   fixture.sendFeedback('/motor/topology',{entries:[{motor_id:8,protocol:1,online:true,model_name:'cerb_r48_101',lifecycle:3}]});
   await expect(set).toBeEnabled();
+  await expect(save).toBeEnabled();
   fixture.sendFeedback('/motor/control_states',{schema_version:2,session_id:7001,sequence:1000000,
     sync_time_ns:Date.now()*1e6,states:[{motor_id:8,online:false,control_lifecycle:2,execution_state:1,
     policy_enabled:false,motion_enabled:false,state_age_ms:5,unified_fault_code:0,vendor_fault_code:0,
@@ -1784,5 +1794,68 @@ test('方向设置与驱动板保存仅针对失能单电机', async ({page}) =>
   await expect(save).toBeDisabled();
   await expect(set).toHaveCount(0);
   expect(fixture.publishes.filter(p=>p.topic==='/motor/system_command' && p.msg.command===0)).toEqual([]);
+  expect(fixture.errors).toEqual([]);
+});
+
+test('T_max、Kp_max 与 Kd_max 仅在失能态可设置并发送 field 6/8/9', async ({page}) => {
+  const fixture = await connectFixture(page, true, true);
+  await page.goto('/workbench/#/teach');
+  await expect.poll(() => fixture.connections.count).toBe(1);
+  fixture.sendFeedback('/motor/topology', {entries: [{motor_id: 8, protocol: 1,
+    online: true, model_name: 'cerb_r48_101', bus_index: 0, lifecycle: 3}]});
+  fixture.sendFeedback('/motor/device_param_report', {count: 1, entries: [{motor_id: 8,
+    rec_node_id: 8, rec_t_max: 300, rec_kp_max: 2500, rec_kd_max: 500,
+    rec_pos_min: -1, rec_pos_max: 1, rec_vel_limit: 2,
+    rec_torque_limit: 3, rec_safety: 0, rec_direction: 0}]});
+  fixture.sendFeedback('/control/status', {data: JSON.stringify({model: 'half_body_robot', joint_names: ['joint_link8'],
+    mode: 'stopped', feedback_fresh: true, controllers_ready: true, gravity_enabled: false, effort_gain: 1,
+    active_controllers: [], pending_goal_ids: [],
+    output_topic: '/motor/host_command_array', trajectory_output_topic: '/host_control/trajectory_controller/follow_joint_trajectory'})});
+  const tInput = page.locator('[data-tmax="8"]');
+  const kpInput = page.locator('[data-kpmax="8"]');
+  const kdInput = page.locator('[data-kdmax="8"]');
+  const setT = page.locator('[data-settmax="8"]');
+  const setKp = page.locator('[data-setkpmax="8"]');
+  const setKd = page.locator('[data-setkdmax="8"]');
+  await expect(tInput).toHaveValue('300');
+  await expect(kpInput).toHaveValue('2500');
+  await expect(kdInput).toHaveValue('500');
+  await expect(setT).toBeEnabled();
+  await expect(setKp).toBeEnabled();
+  await expect(setKd).toBeEnabled();
+  fixture.sendControlState(true);
+  await expect(tInput).toBeDisabled();
+  await expect(kpInput).toBeDisabled();
+  await expect(setT).toBeDisabled();
+  await expect(setKp).toBeDisabled();
+  await expect(setKd).toBeDisabled();
+  fixture.sendControlState(false);
+  await expect(tInput).toBeEnabled();
+  await expect(kpInput).toBeEnabled();
+  const writes = () => fixture.publishes.filter(p => p.topic === '/motor/config_request');
+  await tInput.fill('45');
+  page.once('dialog', d => d.accept());
+  await setT.click();
+  await expect.poll(() => writes().length).toBe(1);
+  expect(writes()[0].msg).toMatchObject({kind: 0, count: 1, targets: [{motor_id: 8, field: 6, value: 45}]});
+  fixture.sendFeedback('/motor/config_result', {session_id: 7001, request_id: writes()[0].msg.request_id,
+    kind: 0, command: 0, status: 1, error_code: 0, completed_targets: 1, failed_targets: 0});
+  await expect(page.locator('#paramResult')).toContainText('T_max已回读核验');
+  await kpInput.fill('1200');
+  page.once('dialog', d => d.accept());
+  await setKp.click();
+  await expect.poll(() => writes().length).toBe(2);
+  expect(writes()[1].msg).toMatchObject({kind: 0, count: 1, targets: [{motor_id: 8, field: 8, value: 1200}]});
+  fixture.sendFeedback('/motor/config_result', {session_id: 7001, request_id: writes()[1].msg.request_id,
+    kind: 0, command: 0, status: 1, error_code: 0, completed_targets: 1, failed_targets: 0});
+  await expect(page.locator('#paramResult')).toContainText('Kp_max已回读核验');
+  await kdInput.fill('250');
+  page.once('dialog', d => d.accept());
+  await setKd.click();
+  await expect.poll(() => writes().length).toBe(3);
+  expect(writes()[2].msg).toMatchObject({kind: 0, count: 1, targets: [{motor_id: 8, field: 9, value: 250}]});
+  fixture.sendFeedback('/motor/config_result', {session_id: 7001, request_id: writes()[2].msg.request_id,
+    kind: 0, command: 0, status: 1, error_code: 0, completed_targets: 1, failed_targets: 0});
+  await expect(page.locator('#paramResult')).toContainText('Kd_max已回读核验');
   expect(fixture.errors).toEqual([]);
 });

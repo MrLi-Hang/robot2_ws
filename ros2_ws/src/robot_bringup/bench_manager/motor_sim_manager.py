@@ -12,6 +12,8 @@ query_motor_sim 转发到控制通道（协议见 fdcan_motor_sim.py）。
 import json
 import os
 import socket
+import stat
+import time
 
 from .agent_manager import enumerate_serial_ports
 from .model_catalog import enumerate_simulation_models
@@ -31,6 +33,30 @@ _BACKEND_TRANSPORTS = ("socketcan", "slcan", "multi")
 # fdcan_motor_sim.py 的 flock 互斥，不靠路径区分。
 _CONTROL_SOCKET = "/tmp/robot_sim_motor_backend.sock"
 _CONFIG_ENV_PREFIX = "BENCH_MOTOR_"
+_READY_TIMEOUT_S = 6.0
+_READY_POLL_S = 0.1
+
+
+def _socket_identity(path: str) -> tuple[int, int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    if not stat.S_ISSOCK(st.st_mode):
+        return None
+    return (st.st_dev, st.st_ino, st.st_ctime_ns)
+
+
+def _log_failure_summary(log_text: str) -> str:
+    lines = [line.strip() for line in log_text.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    for line in reversed(lines):
+        if any(tag in line for tag in (
+            "RuntimeError:", "SystemExit:", "PermissionError:", "OSError:",
+        )):
+            return line[:240]
+    return lines[-1][:240]
 
 
 def query_motor_sim(socket_path: str, request: dict,
@@ -99,12 +125,19 @@ class MotorSimProcessManager:
     """管理电机后端 unit 并转发控制命令。"""
 
     def __init__(self, can_provider=None, serial_provider=None,
-                 model_provider=None, systemd=None, usbcanfd_provider=None):
+                 model_provider=None, systemd=None, usbcanfd_provider=None,
+                 ready_probe=None, ready_timeout_s=_READY_TIMEOUT_S,
+                 ready_poll_s=_READY_POLL_S, clock=None, sleep=None):
         self._can_provider = can_provider or enumerate_can_interfaces
         self._serial_provider = serial_provider or enumerate_serial_ports
         self._model_provider = model_provider or enumerate_simulation_models
         self._systemd = systemd or SystemdUnits()
         self._usbcanfd_provider = usbcanfd_provider or enumerate_usbcanfd_devices
+        self._ready_probe = ready_probe
+        self._ready_timeout_s = ready_timeout_s
+        self._ready_poll_s = ready_poll_s
+        self._clock = clock or time.monotonic
+        self._sleep = sleep or time.sleep
 
     def _validate(self, request):
         if not isinstance(request, dict):
@@ -179,6 +212,51 @@ class MotorSimProcessManager:
             raise RuntimeError("电机后端未运行，模拟器控制通道不可用")
         return query_motor_sim(config["motor_sim_control_socket"], request)
 
+    def _wait_until_ready(self, socket_path: str, prior_socket) -> dict:
+        """等本轮启动的后端控制通道应答，或在 unit 提前退出/超时时报错。"""
+        probe = self._ready_probe or (
+            lambda path: query_motor_sim(path, {"cmd": "status"}, timeout_s=0.5)
+        )
+        deadline = self._clock() + self._ready_timeout_s
+        last_error = ""
+        while True:
+            unit = self._systemd.probe(UNIT_MOTOR_BACKEND)
+            if unit.state is not UnitState.RUNNING:
+                detail = _log_failure_summary(
+                    self._systemd.log(UNIT_MOTOR_BACKEND, 20))
+                rc = (f"（exit={unit.returncode}）"
+                      if unit.returncode is not None else "")
+                suffix = f"：{detail}" if detail else ""
+                raise RuntimeError(f"电机后端启动后提前退出{rc}{suffix}")
+
+            socket_fresh = (
+                self._ready_probe is not None
+                or prior_socket is None
+                or _socket_identity(socket_path) != prior_socket
+            )
+            if socket_fresh:
+                try:
+                    reply = probe(socket_path)
+                except RuntimeError as exc:
+                    last_error = str(exc)
+                else:
+                    if isinstance(reply, dict) and reply.get("ok") is True:
+                        return self._status()
+                    last_error = f"异常响应：{reply!r}"
+
+            remaining = deadline - self._clock()
+            if remaining <= 0:
+                detail = _log_failure_summary(
+                    self._systemd.log(UNIT_MOTOR_BACKEND, 20))
+                try:
+                    self._systemd.stop(UNIT_MOTOR_BACKEND)
+                except RuntimeError:
+                    pass
+                reason = detail or last_error or "控制通道未就绪"
+                raise RuntimeError(
+                    f"电机后端在 {self._ready_timeout_s:g}s 内未就绪：{reason}")
+            self._sleep(min(self._ready_poll_s, remaining))
+
     def start(self, request, auto=False):
         """启动或复用后端。auto 标记「随仿真拉起」，供停止联动判断。"""
         config = self._validate(request)
@@ -209,9 +287,13 @@ class MotorSimProcessManager:
         else:
             command.append(f"sim_tty:={config['sim_tty']}")
 
+        socket_path = config["motor_sim_control_socket"]
+        prior_socket = (
+            _socket_identity(socket_path) if self._ready_probe is None else None
+        )
         self._systemd.start(UNIT_MOTOR_BACKEND, command, auto=auto,
                             session_env=config_env(_CONFIG_ENV_PREFIX, encode_route_config(config)))
-        return self._status()
+        return self._wait_until_ready(socket_path, prior_socket)
 
     def stop(self):
         self._systemd.stop(UNIT_MOTOR_BACKEND)

@@ -524,6 +524,9 @@ export function mount(root: HTMLElement): MountedPanel {
   return {
     render,
     intervalMs: 200,
+    setActive(active: boolean) {
+      if (!active) closeMenus();
+    },
     unmount() {
       sizeObserver.disconnect();
       canvas.removeEventListener('wheel', onCanvasWheel);

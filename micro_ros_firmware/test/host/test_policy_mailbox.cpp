@@ -95,8 +95,31 @@ static void test_rejects_malformed() {
   bad.targets[0].kp = std::numeric_limits<float>::infinity();
   assert(!control_policy_mailbox_publish(&mailbox, &bad));
 
-  assert(mailbox.invalid_policy_count == 5U);
+  // 非法弹簧上限（非 -1 的负数 / NaN / Inf）
+  bad = good;
+  bad.targets[0].max_spring_torque_nm = -0.5F;
+  assert(!control_policy_mailbox_publish(&mailbox, &bad));
+  bad = good;
+  bad.targets[0].max_spring_torque_nm = -2.0F;
+  assert(!control_policy_mailbox_publish(&mailbox, &bad));
+  bad = good;
+  bad.targets[0].max_spring_torque_nm = std::numeric_limits<float>::quiet_NaN();
+  assert(!control_policy_mailbox_publish(&mailbox, &bad));
+
+  assert(mailbox.invalid_policy_count == 8U);
   assert(!mailbox.pending); // 非法载荷一律不留痕迹
+
+  // 合法弹簧上限：>0、0（关闭）、-1（KEEP）
+  control_policy_snapshot_t spring_ok = good;
+  spring_ok.targets[0].max_spring_torque_nm = 5.0F;
+  assert(control_policy_mailbox_publish(&mailbox, &spring_ok));
+  control_policy_snapshot_t taken_ok{};
+  assert(control_policy_mailbox_take(&mailbox, &taken_ok));
+  assert(taken_ok.targets[0].max_spring_torque_nm == 5.0F);
+  spring_ok.targets[0].max_spring_torque_nm = CONTROL_POLICY_SPRING_TORQUE_KEEP;
+  assert(control_policy_mailbox_publish(&mailbox, &spring_ok));
+  assert(control_policy_mailbox_take(&mailbox, &taken_ok));
+  assert(taken_ok.targets[0].max_spring_torque_nm == CONTROL_POLICY_SPRING_TORQUE_KEEP);
 }
 
 static void test_session_gate_and_disconnect() {

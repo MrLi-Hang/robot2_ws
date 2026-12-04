@@ -15,6 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from action_msgs.msg import GoalStatus
 from action_msgs.srv import CancelGoal
+from can_bridge_msgs.msg import MotorControlState, MotorSystemState
+from can_bridge_msgs.srv import SubmitPolicy
 from control_msgs.action import FollowJointTrajectory
 from controller_manager_msgs.msg import ControllerState
 from controller_manager_msgs.srv import ListControllers, SwitchController
@@ -213,6 +215,29 @@ def test_invalid_coupled_group_can_hold_while_another_group_moves(coupled_files)
     target = JointState(name=['yaw'], position=[.8], header=message.header)
     with pytest.raises(ValueError, match='组合超出'):
         model.joint_target(target, measured, NOW)
+
+
+def test_follow_build_preserves_commanded_set_when_uncommanded_coupled_group_sags(coupled_files):
+    model = wc.WorkbenchModel(*coupled_files)
+    # Uncommanded coupled group sagged slightly past box limit (within HOLD_COMPLIANCE_RAD)
+    # and sits in an invalid coupled cell (.7, .7).
+    message = JointState(name=['yaw', 'pitch', 'elbow'],
+                         position=[.7, 1.0 + wc.HOLD_COMPLIANCE_RAD / 2, 0.],
+                         velocity=[0.] * 3, effort=[0.] * 3)
+    message.header.stamp.sec = 10
+    measured = model.feedback(message, NOW)
+    first = model.joint_target(
+        JointState(name=['elbow'], position=[.3], header=message.header),
+        measured, NOW, {}, commanded={'elbow'})
+    # Simulating _build_follow() re-evaluating the full 37-joint _pending_follow message:
+    rebuilt = model.joint_target(first, measured, NOW, commanded={'elbow'})
+    output = dict(zip(rebuilt.name, rebuilt.position))
+    assert output['elbow'] == pytest.approx(.3)
+    assert output['pitch'] == pytest.approx(1.0)
+    with pytest.raises(ValueError, match='组合超出'):
+        model.joint_target(
+            JointState(name=['yaw'], position=[.8], header=message.header),
+            measured, NOW, commanded={'elbow', 'yaw'})
 
 
 def test_invalid_coupled_group_does_not_clear_other_dynamic_ranges(coupled_files):
@@ -564,9 +589,24 @@ class FakeControl(Node):
         self.limit_requests = []
         self.limits_ok = True
         self.limits_delay = 0.
+        self.gravity_enabled = False
+        self.effort_gain = .75
+        self.gravity_param_requests = []
+        self.policy_requests = []
+        self.policy_accept = True
+        self.policy_reject_count = 0
+        self.policy_reject_reason = 'rejected'
+        self.publish_motor_state = False
+        self.enabled_motor_ids = {8, 9, 10}
         self.create_service(SetParametersAtomically,
             '/micro_ros_system_micro_ros_system/set_parameters_atomically',
             self.set_hardware_limits, callback_group=group)
+        self.create_service(SetParametersAtomically,
+            '/host_control/gravity_controller/set_parameters_atomically',
+            self.set_gravity_parameters, callback_group=group)
+        self.create_service(SubmitPolicy, '/motor/submit_policy',
+            self.submit_policy, callback_group=group)
+        self.motor_state_pub = self.create_publisher(MotorSystemState, '/motor/state', 10)
         self.create_timer(.02, self.publish_state)
 
     def set_hardware_limits(self, request, response):
@@ -576,9 +616,50 @@ class FakeControl(Node):
             reason='' if self.limits_ok else '硬件限位更新被拒绝')
         return response
 
+    def set_gravity_parameters(self, request, response):
+        self.gravity_param_requests.append(copy.deepcopy(request))
+        for p in request.parameters:
+            if p.name == 'enabled':
+                self.gravity_enabled = p.value.bool_value
+            elif p.name == 'effort_gain':
+                self.effort_gain = p.value.double_value
+        response.result = SetParametersResult(successful=True)
+        return response
+
+    def submit_policy(self, request, response):
+        self.policy_requests.append(copy.deepcopy(request))
+        if self.policy_reject_count > 0:
+            self.policy_reject_count -= 1
+            response.accepted = False
+            response.reason = self.policy_reject_reason
+        else:
+            response.accepted = self.policy_accept
+            response.reason = '' if self.policy_accept else self.policy_reject_reason
+        response.session_id = request.session_id
+        response.intent_id = 'test:policy'
+        response.policy_generation = len(self.policy_requests)
+        response.request_id = len(self.policy_requests)
+        return response
+
     def publish_state(self):
+        now_msg = self.get_clock().now().to_msg()
         if self.publish_feedback:
             self.state_pub.publish(feedback(self.get_clock().now().nanoseconds))
+        if self.publish_motor_state:
+            msg = MotorSystemState()
+            msg.header.stamp = now_msg
+            msg.session_id = 12345
+            for mid in (8, 9, 10):
+                st = MotorControlState(
+                    motor_id=mid,
+                    online=True,
+                    control_lifecycle=MotorControlState.LIFECYCLE_ACTIVE,
+                    execution_state=MotorControlState.EXECUTION_IDLE,
+                    policy_enabled=(mid in self.enabled_motor_ids),
+                    unified_fault_code=0,
+                )
+                msg.control_states.append(st)
+            self.motor_state_pub.publish(msg)
 
     def list_controllers(self, _, response):
         joints = ['yaw', 'pitch', 'elbow']
@@ -609,8 +690,8 @@ class FakeControl(Node):
         return response
 
     def parameters(self, _, response):
-        response.values = [ParameterValue(type=ParameterType.PARAMETER_BOOL, bool_value=False),
-                           ParameterValue(type=ParameterType.PARAMETER_DOUBLE, double_value=.75)]
+        response.values = [ParameterValue(type=ParameterType.PARAMETER_BOOL, bool_value=self.gravity_enabled),
+                           ParameterValue(type=ParameterType.PARAMETER_DOUBLE, double_value=self.effort_gain)]
         return response
 
     def goal(self, request):
@@ -1554,6 +1635,314 @@ def test_joint_trajectory_samples_dense_transmission_checks_including_extrema(fi
     assert any(math.isclose(val, yaw_vals[0], abs_tol=1e-9) for val in seen_yaw)
     assert any(math.isclose(val, yaw_vals[-1], abs_tol=1e-9) for val in seen_yaw)
     assert any(math.isclose(val, peak_value, abs_tol=1e-9) for val in seen_yaw)
+
+
+def _setup_zero_gravity_peer(peer, gateway):
+    gateway.mapping.policy_defaults = {
+        8: {'kp': 120.0, 'kd': 3.0},
+        9: {'kp': 120.0, 'kd': 3.0},
+        10: {'kp': 120.0, 'kd': 2.5},
+    }
+    peer.publish_motor_state = True
+    peer.enabled_motor_ids = {8, 9, 10}
+    assert wait_for(lambda: gateway._policy_enabled_ids == {8, 9, 10})
+
+
+def test_ros_zero_gravity_auto_enters_switches_gains_and_exits_on_hold_and_release(graph):
+    peer, gateway = graph
+    _setup_zero_gravity_peer(peer, gateway)
+    peer.gravity_enabled = True
+    peer.effort_gain = 1.0
+    assert wait_for(lambda: gateway._mode == 'gravity' and peer.states['gravity_controller'] == 'active')
+    assert peer.states['follow_controller'] == 'inactive'
+    assert peer.states['trajectory_controller'] == 'inactive'
+    assert peer.policy_requests
+    assert all(
+        t.kp == 0.0 and t.confirm_unprotected
+        and t.max_spring_torque_nm == wc.MotorPolicyTarget.SPRING_TORQUE_KEEP
+        for t in peer.policy_requests[-1].targets
+    )
+    assert {t.motor_id: t.kd for t in peer.policy_requests[-1].targets} == pytest.approx({
+        8: 0.9, 9: 0.9, 10: 0.75,
+    })
+
+    # Moving a slider restores default kp/kd BEFORE activating follow_controller.
+    send_follow(peer, -.2)
+    assert wait_for(lambda: gateway._mode == 'follow' and peer.follow_targets)
+    assert peer.states['follow_controller'] == 'active'
+    assert peer.states['gravity_controller'] == 'active'
+    assert all(
+        t.max_spring_torque_nm == wc.MotorPolicyTarget.SPRING_TORQUE_KEEP
+        for t in peer.policy_requests[-1].targets
+    )
+    assert {t.motor_id: (t.kp, t.kd) for t in peer.policy_requests[-1].targets} == pytest.approx({
+        8: (120.0, 3.0), 9: (120.0, 3.0), 10: (120.0, 2.5),
+    })
+
+    # Releasing hold returns cleanly to zero-gravity without publishing /control/stop.
+    stops_before = len(peer.hardware_stops)
+    msg = JointTrajectory()
+    msg.header.frame_id = wc.RELEASE_HOLD_FRAME_ID
+    peer.trajectory_pub.publish(msg)
+    assert wait_for(lambda: gateway._mode == 'gravity' and peer.states['follow_controller'] == 'inactive')
+    assert peer.states['gravity_controller'] == 'active'
+    assert len(peer.hardware_stops) == stops_before
+    assert all(t.kp == 0.0 for t in peer.policy_requests[-1].targets)
+
+
+def test_ros_trajectory_completion_auto_returns_to_zero_gravity(graph):
+    peer, gateway = graph
+    _setup_zero_gravity_peer(peer, gateway)
+    peer.gravity_enabled = True
+    peer.effort_gain = 1.0
+    assert wait_for(lambda: gateway._mode == 'gravity')
+
+    send_trajectory(peer)
+    assert wait_for(lambda: peer.goals and gateway._mode == 'trajectory')
+    assert all(t.kp == 120.0 for t in peer.policy_requests[-1].targets)
+    peer.outcome = 'succeeded'
+    assert wait_for(lambda: gateway._mode == 'gravity' and peer.states['trajectory_controller'] == 'inactive')
+    assert peer.states['gravity_controller'] == 'active'
+    assert all(t.kp == 0.0 for t in peer.policy_requests[-1].targets)
+
+
+def test_ros_disabling_gravity_or_motors_or_estop_cleans_up_zero_gravity(graph):
+    peer, gateway = graph
+    _setup_zero_gravity_peer(peer, gateway)
+    peer.gravity_enabled = True
+    peer.effort_gain = 1.0
+    assert wait_for(lambda: gateway._mode == 'gravity')
+
+    # Turning off gravity_enabled exits gravity_controller and restores default gains.
+    peer.gravity_enabled = False
+    peer.effort_gain = 0.0
+    assert wait_for(lambda: gateway._mode == 'stopped' and stopped(peer))
+    assert all(t.kp == 120.0 for t in peer.policy_requests[-1].targets)
+
+    # Re-enable gravity, then simulate motor disable via /motor/state -> turns off gravity params.
+    peer.gravity_enabled = True
+    peer.effort_gain = 1.0
+    assert wait_for(lambda: gateway._mode == 'gravity')
+    peer.enabled_motor_ids = set()
+    assert wait_for(lambda: gateway._mode == 'stopped' and stopped(peer))
+    assert wait_for(lambda: peer.gravity_enabled is False and peer.effort_gain == 0.0)
+
+    # Re-enable motors + gravity, then trigger /control/stop -> turns off gravity params.
+    peer.enabled_motor_ids = {8, 9, 10}
+    assert wait_for(lambda: gateway._policy_enabled_ids == {8, 9, 10})
+    peer.gravity_enabled = True
+    peer.effort_gain = 1.0
+    assert wait_for(lambda: gateway._mode == 'gravity')
+    peer.stop_pub.publish(Empty())
+    assert wait_for(lambda: gateway._mode == 'stopped' and stopped(peer))
+    assert wait_for(lambda: peer.gravity_enabled is False and peer.effort_gain == 0.0)
+
+
+def test_ros_zero_gravity_retries_transient_mailbox_busy_without_dropping_enable(graph):
+    peer, gateway = graph
+    _setup_zero_gravity_peer(peer, gateway)
+    peer.policy_reject_count = 2
+    peer.policy_reject_reason = 'mailbox rejected policy'
+    stops_before = len(peer.hardware_stops)
+
+    peer.gravity_enabled = True
+    peer.effort_gain = 1.0
+    assert wait_for(lambda: gateway._mode == 'gravity' and peer.states['gravity_controller'] == 'active')
+    assert len(peer.policy_requests) == 3
+    assert len(peer.hardware_stops) == stops_before
+
+
+def test_gravity_subset_error_validates_full_body_limbs_and_incomplete_subtrees(coupled_files):
+    from motor_hardware_interface.helpers import (
+        analyze_gravity_subset, gravity_ignored_joints, gravity_subset_error, resolve_gravity_urdf,
+    )
+
+    urdf = Path(__file__).parents[2] / 'robot_description/models/full_body_robot/urdf/full_body_robot.urdf'
+    hil_urdf = Path(__file__).parents[2] / 'robot_description/models/full_body_robot/urdf/full_body_robot.hil.urdf'
+    assert urdf.is_file()
+    left_arm = [
+        'left_scapula_yaw', 'left_scapula_roll', 'left_shoulder_pitch',
+        'left_shoulder_roll', 'left_shoulder_yaw', 'left_elbow_pitch',
+        'left_forearm_yaw', 'left_wrist_pitch', 'left_wrist_roll',
+    ]
+    right_arm = [j.replace('left_', 'right_') for j in left_arm]
+    left_leg = [
+        'left_hip_pitch', 'left_hip_roll', 'left_hip_yaw',
+        'left_knee_pitch', 'left_shank_yaw', 'left_ankle_pitch', 'left_ankle_roll',
+    ]
+    right_leg = [j.replace('left_', 'right_') for j in left_leg]
+    waist_pelvis = ['waist_roll', 'waist_pitch', 'waist_yaw', 'pelvis_roll', 'pelvis_pitch']
+    full_joints = waist_pelvis + left_arm + right_arm + left_leg + right_leg
+
+    for subset in (
+        left_arm,
+        right_arm,
+        left_leg,
+        right_leg,
+        left_arm + right_arm,
+        left_leg + right_leg,
+        waist_pelvis + left_leg + right_leg,
+        full_joints,
+    ):
+        assert gravity_subset_error(str(urdf), subset) == ''
+
+    # Disconnecting motor 7 (left_scapula_roll) only skips left_scapula_yaw; the other 35 joints stay eligible.
+    no_motor7 = [j for j in full_joints if j != 'left_scapula_roll']
+    res_no7 = analyze_gravity_subset(str(urdf), no_motor7)
+    assert res_no7['error'] == ''
+    assert res_no7['skipped_joints'] == ['left_scapula_yaw']
+    assert len(res_no7['eligible_joints']) == 35
+
+    # Disconnecting motor 6 in HIL leaves auxiliary joint left_shoulder_flange_linkage in control list.
+    hil_no6 = [j for j in full_joints if j != 'left_scapula_yaw'] + ['left_shoulder_flange_linkage']
+    g_urdf = resolve_gravity_urdf(str(hil_urdf), hil_no6)
+    ignored = gravity_ignored_joints(str(hil_urdf), g_urdf, hil_no6)
+    assert ignored == ['left_shoulder_flange_linkage']
+    res_no6 = analyze_gravity_subset(g_urdf, hil_no6, ignored_joints=ignored)
+    assert res_no6['error'] == ''
+    assert res_no6['skipped_joints'] == ['left_shoulder_flange_linkage']
+    assert len(res_no6['eligible_joints']) == 36
+
+    # Waist + pelvis + left_leg (missing right_leg): left_leg is eligible, waist_pelvis skipped.
+    res_waist_left_leg = analyze_gravity_subset(str(urdf), waist_pelvis + left_leg)
+    assert res_waist_left_leg['error'] == ''
+    assert res_waist_left_leg['eligible_joints'] == left_leg
+    assert res_waist_left_leg['skipped_joints'] == waist_pelvis
+
+    # When 0 joints are eligible (e.g. only proximal joints without distal), error is non-empty.
+    err_arm = gravity_subset_error(str(urdf), left_arm[:-2])
+    assert 'left_wrist_pitch' in err_arm
+    assert 'left_wrist_roll' in err_arm
+
+    # When distal wrist joints are declared assumed_zero_joints, all 7 proximal right-arm joints become eligible.
+    res_right_no_wrist = analyze_gravity_subset(
+        str(urdf), right_arm[:-2], assumed_zero_joints=['right_wrist_pitch', 'right_wrist_roll'])
+    assert res_right_no_wrist['error'] == ''
+    assert res_right_no_wrist['eligible_joints'] == right_arm[:-2]
+    assert res_right_no_wrist['skipped_joints'] == []
+
+    err_leg = gravity_subset_error(str(urdf), left_leg[:-1])
+    assert 'left_ankle_roll' in err_leg
+
+    model = wc.WorkbenchModel(*coupled_files)
+    assert model.gravity_model_error == ''
+    measured = {name: wc.Axis(0.) for name in ('yaw', 'pitch', 'elbow')}
+    messages = []
+    gateway = SimpleNamespace(
+        mapping=model, _measured=lambda: measured, _follow_targets={},
+        model_name='test', _mode='stopped', _reason='', _reject='', _gravity_enabled=False,
+        _effort_gain=0., _active=[], _controllers_ready=True, _runs=[], _stop_policy_id=0,
+        _last_trajectory_state=wc.TrajectoryStateSnapshot(),
+        config_file=coupled_files[0], get_fully_qualified_name=lambda: '/workbench_control',
+        _status_pub=SimpleNamespace(publish=lambda message: messages.append(json.loads(message.data))),
+        _transmission_pub=SimpleNamespace(publish=lambda _: None),
+    )
+    wc.WorkbenchControl._publish_status(gateway)
+    assert messages[-1]['gravity_model_error'] == ''
+    assert messages[-1]['gravity_eligible_joints'] == ['yaw', 'pitch', 'elbow']
+    assert messages[-1]['gravity_skipped_joints'] == []
+
+    # Policy gain switching keeps default kp/kd for skipped motors when entering zero-gravity.
+    motor_ids = sorted(model.ids.values())
+    skipped_id = motor_ids[-1]
+    model.policy_defaults = {mid: {'kp': 80.0 + mid, 'kd': 2.0 + mid * 0.1} for mid in motor_ids}
+    model.gravity_eligible_motor_ids = set(motor_ids[:-1])
+    policy_gateway = SimpleNamespace(
+        mapping=model,
+        _motor_session_id=42,
+        _motor_state_stamp=None,
+        _policy_enabled_ids=set(motor_ids),
+    )
+    req = wc.WorkbenchControl._build_policy_request(policy_gateway, 'gravity')
+    by_id = {t.motor_id: t for t in req.targets}
+    for eid in motor_ids[:-1]:
+        assert by_id[eid].kp == 0.0
+    assert by_id[skipped_id].kp == model.policy_defaults[skipped_id]['kp']
+    assert by_id[skipped_id].kd == model.policy_defaults[skipped_id]['kd']
+
+
+def test_return_mode_policy_request_and_validation(coupled_files):
+    model = wc.WorkbenchModel(*coupled_files)
+    motor_ids = sorted(model.ids.values())
+    locked_group = model.model.groups[0].name
+    locked_ids = {model.ids[a] for a in model.group_by_name[locked_group].actuators}
+    compliant_ids = [mid for mid in motor_ids if mid not in locked_ids]
+    assert locked_ids and compliant_ids
+    model.policy_defaults = {mid: {'kp': 80.0 + mid, 'kd': 2.0 + mid * 0.1} for mid in motor_ids}
+    # Force one compliant motor to vaxor_2550 to test wire scaling
+    vax_id = compliant_ids[0]
+    model.motor_types[vax_id] = 'vaxor_2550'
+    for mid in motor_ids:
+        if mid != vax_id:
+            model.motor_types[mid] = 'cerb_r48_101'
+
+    policy_gateway = SimpleNamespace(
+        mapping=model,
+        _motor_session_id=42,
+        _motor_state_stamp=None,
+        _policy_enabled_ids=set(motor_ids),
+        _policy_mode='default',
+        _return_mode={
+            'enabled': True,
+            'max_error_deg': 5.0,
+            'max_return_torque_nm': 2.0,
+            'kd_scale': 0.25,
+            'locked_groups': [locked_group],
+            'standard_angles_rad': {j: 0.0 for j in model.joint_names},
+        },
+    )
+    req = wc.WorkbenchControl._build_policy_request(policy_gateway, 'return')
+    by_id = {t.motor_id: t for t in req.targets}
+    expected_kp_joint = 2.0 / math.radians(5.0)
+    for lid in locked_ids:
+        assert by_id[lid].kp == pytest.approx(model.policy_defaults[lid]['kp'])
+        assert by_id[lid].kd == pytest.approx(model.policy_defaults[lid]['kd'])
+        assert by_id[lid].max_spring_torque_nm == wc.MotorPolicyTarget.SPRING_TORQUE_UNLIMITED
+    for cid in compliant_ids:
+        assert by_id[cid].kd == pytest.approx(model.policy_defaults[cid]['kd'] * 0.25)
+        assert by_id[cid].max_spring_torque_nm == pytest.approx(2.0)
+        if cid == vax_id:
+            assert by_id[cid].kp == pytest.approx(min(expected_kp_joint * wc.VAXOR_KP_TO_WIRE, wc.VAXOR_KP_MAX), rel=1e-4)
+        else:
+            assert by_id[cid].kp == pytest.approx(min(expected_kp_joint, wc.CERB_KP_MAX), rel=1e-4)
+
+    # Transitioning out of 'return' resets max_spring_torque_nm to UNLIMITED (0.0)
+    policy_gateway._policy_mode = 'return'
+    exit_req = wc.WorkbenchControl._build_policy_request(policy_gateway, 'default')
+    for t in exit_req.targets:
+        assert t.max_spring_torque_nm == wc.MotorPolicyTarget.SPRING_TORQUE_UNLIMITED
+
+    # Validate _parse_return_mode rejections and acceptance
+    parse_gw = SimpleNamespace(
+        mapping=model,
+        _connected_clients=1,
+        _stopping=False,
+        _controllers_ready=True,
+        _policy_enabled_ids=set(motor_ids),
+        _gravity_enabled=True,
+        _measured=lambda: {j: wc.Axis(0.0) for j in model.joint_names},
+        get_clock=lambda: SimpleNamespace(now=lambda: SimpleNamespace(
+            to_msg=lambda: wc.rclpy.time.Time(seconds=1).to_msg(), nanoseconds=1_000_000_000)),
+    )
+    with pytest.raises(ValueError, match='max_error_deg'):
+        wc.WorkbenchControl._parse_return_mode(parse_gw, json.dumps({
+            'enabled': False, 'max_error_deg': 0.0, 'max_return_torque_nm': 2.0,
+            'kd_scale': 0.0, 'locked_groups': [], 'standard_angles_rad': {},
+        }))
+    with pytest.raises(ValueError, match='locked_groups'):
+        wc.WorkbenchControl._parse_return_mode(parse_gw, json.dumps({
+            'enabled': False, 'max_error_deg': 5.0, 'max_return_torque_nm': 2.0,
+            'kd_scale': 0.0, 'locked_groups': ['nonexistent_group'], 'standard_angles_rad': {},
+        }))
+    parsed = wc.WorkbenchControl._parse_return_mode(parse_gw, json.dumps({
+        'enabled': True, 'max_error_deg': 5.0, 'max_return_torque_nm': 2.0,
+        'kd_scale': 0.1, 'locked_groups': [locked_group, locked_group],
+        'standard_angles_rad': {model.joint_names[0]: 0.0},
+    }))
+    assert parsed['enabled'] is True
+    assert parsed['locked_groups'] == [locked_group]
+    assert set(parsed['standard_angles_rad']) == set(model.joint_names)
+
 
 
 

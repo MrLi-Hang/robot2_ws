@@ -118,6 +118,7 @@ export interface WorkbenchStore {
     seen: boolean;
   };
   policy: Map<number, any>;
+  springTorqueLimits: Map<number, number>;
   events: any[];
   imu: { count: number; last: number; roll: number; pitch: number; yaw: number; q: any };
   temp: number | undefined;
@@ -167,6 +168,7 @@ export const store: WorkbenchStore = {
     save_seq: 0, save_in_progress: false, seen: false,
   },
   policy: new Map(),
+  springTorqueLimits: loadSpringTorqueLimits(),
   events: [],
   imu: { count: 0, last: 0, roll: 0, pitch: 0, yaw: 0, q: null },
   temp: undefined,
@@ -276,6 +278,9 @@ export function applyCommandStatus(snapshot: any): void {
     && (snapshot.gravity_enabled === null || typeof snapshot.gravity_enabled === 'boolean')
     && (snapshot.effort_gain === null || (Number.isFinite(snapshot.effort_gain) && snapshot.effort_gain >= 0))
     && optional(snapshot, 'joint_trajectory_ids', value => typeof value === 'boolean')
+    && optional(snapshot, 'gravity_model_error', value => typeof value === 'string')
+    && optional(snapshot, 'gravity_eligible_joints', names)
+    && optional(snapshot, 'gravity_skipped_joints', names)
     && ['reason', 'reject'].every(key => optional(snapshot, key, value => typeof value === 'string'));
   store.commandStatus = valid ? { data: snapshot, last: Date.now() } : { data: null, last: 0 };
   markDirty(DIRTY.COMMAND);
@@ -288,6 +293,9 @@ export function applyTransmissionStatus(snapshot: any): void {
     && optional(snapshot, 'active_controllers', value => Array.isArray(value) && value.every((name: any) => typeof name === 'string'))
     && optional(snapshot, 'gravity_enabled', value => value === null || typeof value === 'boolean')
     && optional(snapshot, 'effort_gain', value => value === null || (Number.isFinite(value) && value >= 0))
+    && optional(snapshot, 'gravity_model_error', value => typeof value === 'string')
+    && optional(snapshot, 'gravity_eligible_joints', names)
+    && optional(snapshot, 'gravity_skipped_joints', names)
     && optional(snapshot, 'control_groups', groups => {
       if (!Array.isArray(groups)) return false;
       const motorIds: number[] = [], jointNames: string[] = [], groupNames: string[] = [];
@@ -473,6 +481,8 @@ export async function loadModelTransmissions(name = MODEL) {
       mapping_kind: data.mapping_kind, hardware_ready: data.hardware_ready,
       hardware_block_reason: data.hardware_block_reason,
       policy_defaults: data.policy_defaults || {},
+      disabled_groups: Array.isArray(data.disabled_groups) ? [...data.disabled_groups] : [],
+      disabled_motor_ids: Array.isArray(data.disabled_motor_ids) ? [...data.disabled_motor_ids] : [],
     };
     store.selectedGroup = selectedForModel(groups);
     jointMapSource.kind = data.hardware_ready === false ? 'topology' : 'api';
@@ -572,8 +582,78 @@ export function paramRowIds(showAll: boolean): number[] {
 
 export function paramReadState(id: number) {
   const entry = store.paramCache.get(id);
-  const fields = ['pos_min', 'pos_max', 'vel_limit', 'torque_limit', 'limit_protect', 'direction', 't_max', 'node_id'];
+  const fields = ['pos_min', 'pos_max', 'vel_limit', 'torque_limit', 'limit_protect', 'direction', 't_max', 'node_id', 'kp_max', 'kd_max'];
   const count = (source: string) => fields.filter(field => Number.isFinite(entry?.[source]?.[field])).length;
   const device = count('dev'), record = count('rec'), usable = count('pick');
   return { device, record, usable, verified: entry?.state === 2 && device === fields.length };
+}
+
+const CAP_LIMIT_DEVICE_SIDE = 1 << 3;
+
+export function motorHasDeviceParams(id: number): boolean {
+  const topo = store.motors.get(id)?.topo;
+  if (!topo || !topo.model_name) return true;
+  if (typeof topo.capability_flags === 'number' && topo.capability_flags > 0) {
+    return (topo.capability_flags & CAP_LIMIT_DEVICE_SIDE) !== 0;
+  }
+  if (typeof topo.protocol === 'number') {
+    return topo.protocol === 1;
+  }
+  return !/^vaxor/i.test(String(topo.model_name));
+}
+
+const SPRING_TORQUE_STORAGE_KEY = 'robot2.springTorqueLimits';
+
+function loadSpringTorqueLimits(): Map<number, number> {
+  const map = new Map<number, number>();
+  try {
+    const raw = globalThis.localStorage?.getItem(SPRING_TORQUE_STORAGE_KEY);
+    if (!raw) return map;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      for (const [k, v] of Object.entries(parsed)) {
+        const id = Number(k);
+        const val = Number(v);
+        if (Number.isInteger(id) && id >= 1 && id <= 64 && Number.isFinite(val) && val > 0) {
+          map.set(id, val);
+        }
+      }
+    }
+  } catch { /* ignore storage errors */ }
+  return map;
+}
+
+function saveSpringTorqueLimits(): void {
+  try {
+    const obj: Record<string, number> = {};
+    for (const [id, val] of store.springTorqueLimits.entries()) {
+      if (Number.isFinite(val) && val > 0) obj[String(id)] = val;
+    }
+    globalThis.localStorage?.setItem(SPRING_TORQUE_STORAGE_KEY, JSON.stringify(obj));
+  } catch { /* ignore storage errors */ }
+}
+
+export function getSpringTorqueLimit(id: number): number {
+  const val = Number(store.springTorqueLimits.get(id) ?? 0);
+  return Number.isFinite(val) && val > 0 ? val : 0;
+}
+
+export function setSpringTorqueLimit(id: number, value: number): void {
+  if (!Number.isInteger(id) || id < 1 || id > 64) return;
+  const clean = Number.isFinite(value) && value > 0 ? Number(value) : 0;
+  if (clean > 0) store.springTorqueLimits.set(id, clean);
+  else store.springTorqueLimits.delete(id);
+  saveSpringTorqueLimits();
+  markDirty(DIRTY.POLICY, DIRTY.STATUS);
+}
+
+export function setAllSpringTorqueLimits(ids: number[], value: number): void {
+  const clean = Number.isFinite(value) && value > 0 ? Number(value) : 0;
+  for (const id of ids) {
+    if (!Number.isInteger(id) || id < 1 || id > 64) continue;
+    if (clean > 0) store.springTorqueLimits.set(id, clean);
+    else store.springTorqueLimits.delete(id);
+  }
+  saveSpringTorqueLimits();
+  markDirty(DIRTY.POLICY, DIRTY.STATUS);
 }

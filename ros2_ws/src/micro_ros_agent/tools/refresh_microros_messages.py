@@ -157,7 +157,16 @@ def main() -> None:
 
     # 有意不调用 download_dev_environment()/download_mcu_environment()：这两个步骤
     # 可能访问网络。这里只覆盖本仓库维护的 extra package 并增量重建现有工作区。
+    import re
     import shutil
+    sys.path.insert(0, str(firmware_root / "tools"))
+    import patch_uxr_heartbeat  # pylint: disable=import-outside-toplevel
+
+    uxr_stream_src = platformio_root / patch_uxr_heartbeat.RELATIVE_SOURCE
+    require(uxr_stream_src, "Micro-XRCE-DDS-Client output_reliable_stream.c")
+    if patch_uxr_heartbeat.ensure_patched(uxr_stream_src):
+        print(f"已修补 XRCE 可靠流心跳逻辑: {uxr_stream_src}")
+
     for pkg in ("microxrcedds_client", "rmw_microxrcedds", "can_bridge_msgs"):
         pkg_build = Path(builder.build_folder) / "mcu" / "build" / pkg
         if pkg_build.exists():
@@ -165,6 +174,11 @@ def main() -> None:
     builder.download_extra_packages()
     user_meta = firmware_root / "microros_user.meta"
     require(user_meta, "microros_user.meta 库级配置覆盖")
+    meta_text = user_meta.read_text(encoding="utf-8")
+    mtu_match = re.search(r"-DUCLIENT_CUSTOM_TRANSPORT_MTU=(\d+)", meta_text)
+    if mtu_match is None:
+        raise SystemExit(f"{user_meta} 缺少 UCLIENT_CUSTOM_TRANSPORT_MTU 定义")
+    expected_mtu = int(mtu_match.group(1))
     builder.build_mcu_environment(
         str(platformio_root / "metas" / "colcon.meta"),
         str(platformio_root / "platformio_toolchain.cmake"),
@@ -203,8 +217,10 @@ def main() -> None:
     uxr_config = (
         platformio_root / "libmicroros" / "include" / "uxr" / "client" / "config.h"
     ).read_text(encoding="utf-8")
-    if "UXR_CONFIG_CUSTOM_TRANSPORT_MTU               1024" not in uxr_config and "UXR_CONFIG_CUSTOM_TRANSPORT_MTU 1024" not in " ".join(uxr_config.split()):
-        raise SystemExit("libmicroros 未按 MTU=1024 编译，拒绝报告成功")
+    if f"UXR_CONFIG_CUSTOM_TRANSPORT_MTU {expected_mtu}" not in " ".join(uxr_config.split()):
+        raise SystemExit(f"libmicroros 未按 MTU={expected_mtu} 编译，拒绝报告成功")
+    if not patch_uxr_heartbeat.is_patched(uxr_stream_src):
+        raise SystemExit("output_reliable_stream.c 心跳补丁未生效，拒绝报告成功")
 
     # 标准 sensor_msgs/Temperature 走同一条 MCU 类型生成链。
     require(
@@ -213,7 +229,7 @@ def main() -> None:
         "sensor_msgs/Temperature 的生成头",
     )
 
-    print("micro-ROS 原生消息/服务与 MTU=1024 已从权威包增量刷新；未下载依赖。")
+    print(f"micro-ROS 原生消息/服务与 MTU={expected_mtu}（含心跳修复）已从权威包增量刷新；未下载依赖。")
 
 
 if __name__ == "__main__":

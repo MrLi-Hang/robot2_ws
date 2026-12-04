@@ -14,8 +14,9 @@ uint8 dev_init_state
 bool record_dirty
 # 记录与设备对不上的槽位位图（口径同 MotorEvent 的 DEV_INIT detail）：
 # bit0=位置下限 bit1=位置上限 bit2=最大转速 bit3=峰值电流
-# bit4=保护开关 bit5=方向。仅在 dev_init_state==MISMATCH 时非零。
-uint8 mismatch_mask
+# bit4=保护开关 bit5=方向 bit6=T_max bit7=node_id bit8=kp_max bit9=kd_max
+# 仅在 dev_init_state==MISMATCH 时非零。
+uint16 mismatch_mask
 # 固件记录侧（本机权威值）
 float32 rec_pos_min
 float32 rec_pos_max
@@ -36,3 +37,7 @@ float32 rec_t_max
 float32 dev_t_max
 float32 rec_node_id
 float32 dev_node_id
+float32 rec_kp_max
+float32 dev_kp_max
+float32 rec_kd_max
+float32 dev_kd_max

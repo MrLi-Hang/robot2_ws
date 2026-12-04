@@ -806,7 +806,7 @@ static void test_cerb_refresh_params_transaction() {
   }
   motor_protocol_tx_frame_t frame = {};
   assert(!motor_protocol_cerb_adapter.config_encode_stage(
-      8U, profile, 4U, 0U, &req, &frame));
+      10U, profile, 4U, 0U, &req, &frame));
 
   uint8_t storage[64] = {0};
   motor_protocol_read_buffer_t read = {storage, sizeof(storage), 0U, false};
@@ -885,7 +885,8 @@ static void test_cerb_refresh_params_transaction() {
       MOTOR_PROTOCOL_PARAM_SLOT_POS_MIN, MOTOR_PROTOCOL_PARAM_SLOT_POS_MAX,
       MOTOR_PROTOCOL_PARAM_SLOT_VEL_MAX, MOTOR_PROTOCOL_PARAM_SLOT_TORQUE_MAX,
       MOTOR_PROTOCOL_PARAM_SLOT_SAFETY, MOTOR_PROTOCOL_PARAM_SLOT_DIRECTION,
-      MOTOR_PROTOCOL_PARAM_SLOT_T_MAX, MOTOR_PROTOCOL_PARAM_SLOT_NODE_ID};
+      MOTOR_PROTOCOL_PARAM_SLOT_T_MAX, MOTOR_PROTOCOL_PARAM_SLOT_NODE_ID,
+      MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX, MOTOR_PROTOCOL_PARAM_SLOT_KD_MAX};
     for (uint8_t stage = 0U; stage < MOTOR_PROTOCOL_PARAM_SLOT_COUNT; ++stage) {
       motor_protocol_config_stage_info_t info = {};
       assert(motor_protocol_cerb_adapter.config_stage_info(stage, profile, &req, &info));
@@ -990,7 +991,7 @@ static void test_cerb_descriptor_table_bounds() {
   kinds[2].kind = MOTOR_PROTOCOL_CONFIG_SET_VELOCITY_LIMIT;
   kinds[3].kind = MOTOR_PROTOCOL_CONFIG_SET_TORQUE_LIMIT;
   kinds[4].kind = MOTOR_PROTOCOL_CONFIG_REFRESH_PARAMS;
-  const uint8_t counts[] = {1U, 4U, 2U, 2U, 8U};
+  const uint8_t counts[] = {1U, 4U, 2U, 2U, 10U};
 
   motor_protocol_tx_frame_t frame = {};
   motor_protocol_config_stage_info_t info = {};
@@ -1178,7 +1179,7 @@ static void test_cerb_refresh_covers_safety_slots() {
   motor_protocol_config_request_t req = {};
   req.kind = MOTOR_PROTOCOL_CONFIG_REFRESH_PARAMS;
   req.motor_id = 1U;
-  assert(motor_protocol_cerb_adapter.config_stage_count(profile, &req) == 8U);
+  assert(motor_protocol_cerb_adapter.config_stage_count(profile, &req) == 10U);
 
   const uint8_t kReadSafety[8] = {0x40, 0x50, 0x26, 0x00, 0x00, 0x00, 0x00, 0x00};
   const uint8_t kReadDirection[8] = {0x40, 0x41, 0x25, 0x00, 0x00, 0x00, 0x00, 0x00};
@@ -1455,6 +1456,79 @@ static void test_cerb_tmax_and_node_write_readback() {
   assert(frame.can_id == 0x601 && frame.data[1] == 0x30 && frame.data[2] == 0x25 && frame.data[4] == 7);
   assert(motor_protocol_cerb_adapter.config_encode_stage(1, profile, 1, 0, &req, &frame));
   assert(frame.can_id == 0x601 && frame.data[0] == 0x40);
+
+  req.kind = MOTOR_PROTOCOL_CONFIG_SET_KP_MAX;
+  req.kp_max_raw = 1200;
+  assert(motor_protocol_cerb_adapter.config_stage_count(profile, &req) == 2);
+  assert(motor_protocol_cerb_adapter.config_encode_stage(0, profile, 1, 0, &req, &frame));
+  const uint8_t expected_kp[] = {0x23, 0x44, 0x25, 0, 0xB0, 0x04, 0, 0};
+  assert(frame.can_id == 0x601 && memcmp(frame.data, expected_kp, 8) == 0);
+  assert(motor_protocol_cerb_adapter.config_encode_stage(1, profile, 1, 0, &req, &frame));
+  assert(frame.data[0] == 0x40 && frame.data[1] == 0x44 && frame.data[2] == 0x25);
+
+  req.kind = MOTOR_PROTOCOL_CONFIG_SET_KD_MAX;
+  req.kd_max_raw = 300;
+  assert(motor_protocol_cerb_adapter.config_stage_count(profile, &req) == 2);
+  assert(motor_protocol_cerb_adapter.config_encode_stage(0, profile, 1, 0, &req, &frame));
+  const uint8_t expected_kd[] = {0x23, 0x45, 0x25, 0, 0x2C, 0x01, 0, 0};
+  assert(frame.can_id == 0x601 && memcmp(frame.data, expected_kd, 8) == 0);
+  assert(motor_protocol_cerb_adapter.config_encode_stage(1, profile, 1, 0, &req, &frame));
+  assert(frame.data[0] == 0x40 && frame.data[1] == 0x45 && frame.data[2] == 0x25);
+
+  req.kind = MOTOR_PROTOCOL_CONFIG_SAVE_DEVICE_FLASH;
+  req.save_slots = (uint16_t)((1U << MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX) |
+      (1U << MOTOR_PROTOCOL_PARAM_SLOT_KD_MAX));
+  assert(motor_protocol_cerb_adapter.config_stage_count(profile, &req) == 1);
+  assert(motor_protocol_cerb_adapter.config_encode_stage(0, profile, 1, 0, &req, &frame));
+  assert(frame.data[0] == 0x23 && frame.data[1] == 0x39 && frame.data[2] == 0x25 && frame.data[4] == 1);
+}
+
+static void test_vaxor_set_zero_frames() {
+  const motor_protocol_model_profile_t *profile = nullptr;
+  assert(find_profile("vaxor_2550", &profile));
+  motor_protocol_config_request_t req = {};
+  req.kind = MOTOR_PROTOCOL_CONFIG_SET_ZERO;
+  req.motor_id = 14U;
+  assert(motor_protocol_vaxor_adapter.config_stage_count(profile, &req) == 1U);
+
+  motor_protocol_tx_frame_t frame = {};
+  assert(motor_protocol_vaxor_adapter.config_encode_stage(0U, profile, 14U, 0U,
+      &req, &frame));
+  const uint8_t kExpect[8] = {0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  assert(frame.can_id == 0x502U + 4U * 14U && frame.size == 8U && !frame.is_fd);
+  assert(memcmp(frame.data, kExpect, 8U) == 0);
+
+  motor_protocol_config_stage_info_t info = {};
+  assert(motor_protocol_vaxor_adapter.config_stage_info(0U, profile, &req, &info));
+  assert(info.waits_response && info.timeout_ms == 500U);
+  assert(!info.param_raw_valid);
+  assert(!motor_protocol_vaxor_adapter.config_encode_stage(1U, profile, 14U, 0U,
+      &req, &frame));
+
+  // 12B 回显帧、非零 20B 状态帧均应忽略，等待位置归零后的 20B 状态帧。
+  motor_protocol_raw_frame_t reply = {};
+  reply.can_id = 0x701U + 4U * 14U;
+  reply.dlc = 12U;
+  assert(motor_protocol_vaxor_adapter.config_on_response(0U, profile, &req,
+      &reply, nullptr) == MOTOR_PROTOCOL_STAGE_IGNORE);
+
+  motor_protocol_raw_frame_t nonzero = {};
+  nonzero.can_id = 0x702U + 4U * 14U;
+  nonzero.dlc = 20U;
+  motor_protocol_joint_state_t wire = {1.0 * profile->gear_ratio, 0.0, 0.0};
+  motor_protocol_pack_vaxor_status(14U, &wire, 48.0, 0U, 1U, 0U, 0U, 1U,
+      nonzero.data);
+  assert(motor_protocol_vaxor_adapter.config_on_response(0U, profile, &req,
+      &nonzero, nullptr) == MOTOR_PROTOCOL_STAGE_IGNORE);
+
+  motor_protocol_raw_frame_t zeroed = {};
+  zeroed.can_id = 0x702U + 4U * 14U;
+  zeroed.dlc = 20U;
+  wire.position = 0.0;
+  motor_protocol_pack_vaxor_status(14U, &wire, 48.0, 0U, 1U, 0U, 0U, 1U,
+      zeroed.data);
+  assert(motor_protocol_vaxor_adapter.config_on_response(0U, profile, &req,
+      &zeroed, nullptr) == MOTOR_PROTOCOL_STAGE_ADVANCE);
 }
 
 int main() {
@@ -1482,6 +1556,7 @@ int main() {
   test_cerb_sdo_position_limit_frames();
   test_cerb_save_flash_transaction();
   test_cerb_set_zero_frames();
+  test_vaxor_set_zero_frames();
   test_cerb_sdo_velocity_torque_frames();
   test_cerb_sdo_response_judging();
   test_cerb_identity_read_transaction();

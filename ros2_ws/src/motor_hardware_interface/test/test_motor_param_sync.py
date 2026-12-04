@@ -31,6 +31,8 @@ def _entry_from_cfg(mid, cfg):
         dev_direction=float(cfg['direction']),
         dev_t_max=cfg['t_max'],
         dev_node_id=float(cfg['node_id']),
+        dev_kp_max=float(cfg['kp_max']) if 'kp_max' in cfg else float('nan'),
+        dev_kd_max=float(cfg['kd_max']) if 'kd_max' in cfg else float('nan'),
     )
 
 
@@ -92,3 +94,24 @@ def test_diff_and_batch_chunking_and_sync_w25():
     assert w25_req.kind == w25_req.CONFIG_KIND_SYSTEM_COMMAND
     assert w25_req.command == 6
     assert w25_req.motor_id == 0xFFFF
+
+
+def test_kp_kd_max_diff_and_batch():
+    resolved = load_motor_params(_real_yaml())
+    resolved[1]['kp_max'] = 1200.0
+    resolved[1]['kd_max'] = 250.0
+    entries = [_entry_from_cfg(mid, cfg) for mid, cfg in resolved.items()]
+    entries[0].dev_kp_max = 2500.0
+    entries[0].dev_kd_max = 500.0
+    info = SimpleNamespace(params=entries)
+    diffs = diff_device_info(resolved, info)
+    assert [(d.motor_id, d.field, d.expected, d.actual) for d in diffs] == [
+        (1, 'kp_max', 1200.0, 2500.0),
+        (1, 'kd_max', 250.0, 500.0),
+    ]
+    batches = build_param_set_batches(resolved, diffs, session_id=7, start_request_id=1)
+    assert len(batches) == 1
+    assert [(t.motor_id, t.field, t.value) for t in batches[0].targets] == [
+        (1, FIELD_INDEX['kp_max'], 1200.0),
+        (1, FIELD_INDEX['kd_max'], 250.0),
+    ]

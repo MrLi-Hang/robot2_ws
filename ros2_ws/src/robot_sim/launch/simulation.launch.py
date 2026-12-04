@@ -113,10 +113,38 @@ def _resolve_motor_specs_path(motor_driver_path: Path) -> Path:
     return specs_path.resolve()
 
 
+def _load_motor_param_mit_overrides(model_dir: Path) -> dict[int, dict[str, float]]:
+    """读取模型 motor_params.yaml 中的逐台 MIT 量程 overrides（不套模板默认值）。"""
+    path = model_dir / "config" / "motor_params.yaml"
+    if not path.is_file():
+        return {}
+    document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    mapping = {
+        "kp_max": "mit_kp_limit",
+        "kd_max": "mit_kd_limit",
+        "t_max": "mit_torque_limit_nm",
+    }
+    overrides_by_id: dict[int, dict[str, float]] = {}
+    for entry in document.get("motors") or []:
+        if not isinstance(entry, dict) or entry.get("id") is None:
+            continue
+        raw_overrides = entry.get("overrides") or {}
+        if not isinstance(raw_overrides, dict) or not raw_overrides:
+            continue
+        mit_override: dict[str, float] = {}
+        for src_key, dst_key in mapping.items():
+            if src_key in raw_overrides and raw_overrides[src_key] is not None:
+                mit_override[dst_key] = float(raw_overrides[src_key])
+        if mit_override:
+            overrides_by_id[int(entry["id"])] = mit_override
+    return overrides_by_id
+
+
 def _bind_motor_topology(
     simulation: dict[str, Any],
     motor_driver_path: Path,
     motor_specs_path: Path,
+    motor_param_overrides: dict[int, dict[str, float]] | None = None,
 ) -> dict[str, Any]:
     driver_document = yaml.safe_load(motor_driver_path.read_text(encoding="utf-8")) or {}
     hardware = driver_document.get("motor_hardware", {})
@@ -169,6 +197,13 @@ def _bind_motor_topology(
             )
         type_parameters = dict(type_spec.get("parameters") or {})
         type_parameters.update(source.get("parameters") or {})
+        per_motor_mit = (
+            (motor_param_overrides or {}).get(motor_id, {})
+            if protocol == "cerb"
+            else {}
+        )
+        if per_motor_mit:
+            type_parameters.update(per_motor_mit)
         # 关节侧峰值力矩：HIL（firmware）那条路上它**只**由模拟器的力矩饱和值
         # 体现——MJCF 的 <motor> 不带 forcerange、MuJoCo 桥直接写 data.ctrl 不夹，
         # 所以这里是唯一的执行器权限来源。取型号库的 peak_torque_nm（真机峰值，
@@ -184,7 +219,7 @@ def _bind_motor_topology(
             peak_torque = None
         source_profile = simulation["profiles"][profile_name]
         # 逐台覆盖不能写回共享型号 profile，否则后续同型号电机会覆盖它。
-        if source.get("parameters"):
+        if source.get("parameters") or per_motor_mit:
             profile_name = f"{profile_name}__{name}"
         sim_profile = dict(source_profile)
         plant = dict(source_profile.get("plant", {}))
@@ -722,10 +757,12 @@ def launch_simulation(context):
             f"{topology_file}"
         )
     simulation = _load_simulation(topology_file)
+    motor_param_overrides = _load_motor_param_mit_overrides(share / "models" / model)
     simulation = _bind_motor_topology(
         simulation,
         motor_driver_path,
         motor_specs_path,
+        motor_param_overrides=motor_param_overrides,
     )
     control_mode = simulation.get('control_mode', 'effort')
     if control_mode not in {'position', 'effort'}:
@@ -983,6 +1020,7 @@ def launch_simulation(context):
                 "model": model,
                 "joint_names": ",".join(joint_order),
                 "mujoco_model": str(mujoco_model),
+                "headless": LaunchConfiguration("headless"),
                 "position_input": str(control_mode == 'position').lower(),
                 "hold_groups": json.dumps(hold_groups, ensure_ascii=False),
             }.items(),
@@ -1294,6 +1332,7 @@ def generate_launch_description() -> LaunchDescription:
                 ),
             ),
             DeclareLaunchArgument("world_file", default_value="empty.sdf"),
+            DeclareLaunchArgument("headless", default_value="false"),
             DeclareLaunchArgument("gravity", default_value="true"),
             DeclareLaunchArgument(
                 "spawn_z",

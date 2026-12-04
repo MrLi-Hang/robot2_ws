@@ -65,6 +65,14 @@ print("%s: 配置符合标定" % link["ifname"])
   exit 0
 fi
 
+# 本机已安装台架标定的 canable2-fd@.service 且 sudoers 放行时，无密码快速复位。
+if [ "$(id -u)" -ne 0 ] && [[ "$IFACE" =~ ^can[0-9]$ ]] \
+   && sudo -n /usr/bin/systemctl restart "canable2-fd@${IFACE}.service" >/dev/null 2>&1 \
+   && bash "$0" --check "$IFACE" >/dev/null 2>&1; then
+  ip -details link show "$IFACE" | head -4
+  exit 0
+fi
+
 if [ "$(id -u)" -eq 0 ]; then
   SUDO=()
 elif [ -x "$HOME/.local/bin/askpass" ]; then

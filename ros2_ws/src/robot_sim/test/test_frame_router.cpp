@@ -271,3 +271,27 @@ TEST(FrameRouterMitTorque, DecodesR58FeedforwardWithConfiguredLimit) {
   ASSERT_EQ(efforts.size(), 1U);
   EXPECT_NEAR(efforts[0], 5.0, 2.0 * 300.0 / 4095.0);
 }
+
+TEST(FrameRouterMitTorque, UpdatesCerbMitScaleDynamically) {
+  const core::TopologyContract contract{
+      {"arm"}, {{"joint_cerb58", "arm", "cerb", 3U}}};
+  const auto path =
+      std::string(TEST_SOURCE_DIR) + "/test/fixtures/cerb_r58_axis.yaml";
+  core::FrameRouter router(core::load_system_config(path, contract), true);
+  // 写 0x2546=150（满量程减半）、0x2544=1000、0x2545=200，再发原按 300 编码的 10 Nm。
+  ASSERT_TRUE(router.update_cerb_mit_scale(3U, 0x2546U, 150.0));
+  ASSERT_TRUE(router.update_cerb_mit_scale(3U, 0x2544U, 1000.0));
+  ASSERT_TRUE(router.update_cerb_mit_scale(3U, 0x2545U, 200.0));
+  EXPECT_FALSE(router.update_cerb_mit_scale(3U, 0x2546U, 0.0));
+
+  ASSERT_EQ(router.handle("arm", cerb_command(true, 0.0, 10.0, 300.0, 3U),
+                          TimePoint{})
+                .status,
+            core::RouterStatus::Applied);
+  router.set_control_gate(true);
+  const std::vector<core::JointSample> states(1U);
+  const auto efforts = router.compute_efforts(states, 0.01, TimePoint{} + 3ms);
+  ASSERT_EQ(efforts.size(), 1U);
+  // 按 300 量程编出的 10 Nm 在 150 量程下解码为 5.0 Nm。
+  EXPECT_NEAR(efforts[0], 5.0, 0.25);
+}

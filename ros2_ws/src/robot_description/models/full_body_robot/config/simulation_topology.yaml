@@ -1,4 +1,4 @@
-# 整机力矩仿真拓扑（含实测 R58/R48 阻尼与库仑摩擦）；不用于真机。
+# 仅供全机力矩仿真 HIL；型号取自 CAD，输入轴直接映射 full_body_robot.torque.xml 电机轴。
 simulation:
   model: full_body_robot
   mujoco_model: full_body_robot.torque.xml
@@ -126,381 +126,381 @@ simulation:
     feedback_timeout_s: 0.5
   profiles:
     cerb_r58_101_01:
-      hard_lower_deg: -8.999999999971944
-      hard_upper_deg: 8.999999999971944
-      command_lower_deg: -8.999999999971944
-      command_upper_deg: 8.999999999971944
+      hard_lower_deg: -9.000021045914972
+      hard_upper_deg: 9.000021045914972
+      command_lower_deg: -9.000021045914972
+      command_upper_deg: 9.000021045914972
       velocity_rad_s: 3.1416
       effort_nm: 45.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 3.0
     cerb_r58_101_02:
-      hard_lower_deg: -29.58895871722305
-      hard_upper_deg: 30.846051682701024
-      command_lower_deg: -29.58895871722305
-      command_upper_deg: 30.846051682701024
+      hard_lower_deg: -37.520083918362445
+      hard_upper_deg: 31.119171318499426
+      command_lower_deg: -37.520083918362445
+      command_upper_deg: 31.119171318499426
       velocity_rad_s: 3.1416
       effort_nm: 45.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 3.0
     cerb_r58_101_03:
-      hard_lower_deg: -31.931646502588425
-      hard_upper_deg: 28.413685029369528
-      command_lower_deg: -31.931646502588425
-      command_upper_deg: 28.413685029369528
+      hard_lower_deg: -38.50471188929477
+      hard_upper_deg: 29.742869398815678
+      command_lower_deg: -38.50471188929477
+      command_upper_deg: 29.742869398815678
       velocity_rad_s: 3.1416
       effort_nm: 45.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 3.0
     cerb_r58_101_04:
-      hard_lower_deg: -25.99086461661125
-      hard_upper_deg: 11.997459510831616
-      command_lower_deg: -25.99086461661125
-      command_upper_deg: 11.997459510831616
+      hard_lower_deg: -33.164974421793545
+      hard_upper_deg: 14.09006350629818
+      command_lower_deg: -33.164974421793545
+      command_upper_deg: 14.09006350629818
       velocity_rad_s: 3.1416
       effort_nm: 45.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 3.0
     cerb_r58_101_05:
-      hard_lower_deg: -19.68505298204423
-      hard_upper_deg: 27.615145837044384
-      command_lower_deg: -19.68505298204423
-      command_upper_deg: 27.615145837044384
+      hard_lower_deg: -20.12628846956043
+      hard_upper_deg: 28.27202944293534
+      command_lower_deg: -20.12628846956043
+      command_upper_deg: 28.27202944293534
       velocity_rad_s: 3.1416
       effort_nm: 45.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 3.0
     cerb_r48_101_06:
-      hard_lower_deg: -48.999999999999915
-      hard_upper_deg: 20.000000000000234
-      command_lower_deg: -48.00000000000001
-      command_upper_deg: 19.0
+      hard_lower_deg: -47.00001441347899
+      hard_upper_deg: 19.000025331671768
+      command_lower_deg: -47.00001441347899
+      command_upper_deg: 19.000025331671768
       velocity_rad_s: 3.1416
       effort_nm: 11.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 2.5
     cerb_r48_101_07:
-      hard_lower_deg: -10.318500646010207
-      hard_upper_deg: 32.523666682728255
-      command_lower_deg: -10.318500646010207
-      command_upper_deg: 32.523666682728255
+      hard_lower_deg: -8.428495645271976
+      hard_upper_deg: 33.541235805855955
+      command_lower_deg: -8.428495645271976
+      command_upper_deg: 33.541235805855955
       velocity_rad_s: 3.1416
       effort_nm: 11.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 2.5
     cerb_r58_101_08:
-      hard_lower_deg: -178.00000000000537
-      hard_upper_deg: 178.00000000000537
-      command_lower_deg: -178.00000000000537
-      command_upper_deg: 178.00000000000537
+      hard_lower_deg: -177.99999607237967
+      hard_upper_deg: 177.99999607237967
+      command_lower_deg: -177.99999607237967
+      command_upper_deg: 177.99999607237967
       velocity_rad_s: 3.1416
       effort_nm: 45.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 3.0
     cerb_r58_101_09:
-      hard_lower_deg: -178.00000000000537
-      hard_upper_deg: 178.00000000000537
-      command_lower_deg: -178.00000000000537
-      command_upper_deg: 178.00000000000537
+      hard_lower_deg: -8.744138094609546
+      hard_upper_deg: 177.99999607237967
+      command_lower_deg: -8.744138094609546
+      command_upper_deg: 177.99999607237967
       velocity_rad_s: 3.1416
       effort_nm: 45.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 3.0
     cerb_r48_101_10:
-      hard_lower_deg: -178.00000000000537
-      hard_upper_deg: 178.00000000000537
-      command_lower_deg: -178.00000000000537
-      command_upper_deg: 178.00000000000537
+      hard_lower_deg: -177.99999607237967
+      hard_upper_deg: 177.99999607237967
+      command_lower_deg: -177.99999607237967
+      command_upper_deg: 177.99999607237967
       velocity_rad_s: 3.1416
       effort_nm: 11.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 2.5
     cerb_r48_101_11:
-      hard_lower_deg: -135.9999999999835
-      hard_upper_deg: 135.9999999999835
-      command_lower_deg: -135.9999999999835
-      command_upper_deg: 135.9999999999835
+      hard_lower_deg: -159.24021194420624
+      hard_upper_deg: 146.19138463899932
+      command_lower_deg: -159.24021194420624
+      command_upper_deg: 146.19138463899932
       velocity_rad_s: 3.1416
       effort_nm: 11.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 2.5
     cerb_r48_101_12:
-      hard_lower_deg: -178.00000000000537
-      hard_upper_deg: 178.00000000000537
-      command_lower_deg: -178.00000000000537
-      command_upper_deg: 178.00000000000537
+      hard_lower_deg: -177.99999607237967
+      hard_upper_deg: 177.99999607237967
+      command_lower_deg: -177.99999607237967
+      command_upper_deg: 177.99999607237967
       velocity_rad_s: 3.1416
       effort_nm: 11.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 2.5
     vaxor_2550_13:
-      hard_lower_deg: -47.407401296216754
-      hard_upper_deg: 47.34958990185967
-      command_lower_deg: -47.407401296216754
-      command_upper_deg: 47.34958990185967
+      hard_lower_deg: -59.481728093065435
+      hard_upper_deg: 58.98291103662455
+      command_lower_deg: -59.481728093065435
+      command_upper_deg: 58.98291103662455
       velocity_rad_s: 4.189
-      effort_nm: 1.15
+      effort_nm: 1.8
       plant:
         kp: 0.546
         kd: 68.25
-        current_limit_a: 0.8424908424908423
+        current_limit_a: 1.3186813186813184
     vaxor_2550_14:
-      hard_lower_deg: -39.53500410455057
-      hard_upper_deg: 37.679852825621275
-      command_lower_deg: -39.53500410455057
-      command_upper_deg: 37.679852825621275
+      hard_lower_deg: -59.15411082580964
+      hard_upper_deg: 64.88162612905539
+      command_lower_deg: -59.15411082580964
+      command_upper_deg: 64.88162612905539
       velocity_rad_s: 4.189
-      effort_nm: 1.15
+      effort_nm: 1.8
       plant:
         kp: 0.546
         kd: 68.25
-        current_limit_a: 0.8424908424908423
+        current_limit_a: 1.3186813186813184
     cerb_r48_101_15:
-      hard_lower_deg: -20.000000000000234
-      hard_upper_deg: 48.999999999999915
-      command_lower_deg: -19.0
-      command_upper_deg: 48.00000000000001
+      hard_lower_deg: -19.000025331671768
+      hard_upper_deg: 47.00001441347899
+      command_lower_deg: -19.000025331671768
+      command_upper_deg: 47.00001441347899
       velocity_rad_s: 3.1416
       effort_nm: 11.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 2.5
     cerb_r48_101_16:
-      hard_lower_deg: -10.318658797386908
-      hard_upper_deg: 32.52430142751737
-      command_lower_deg: -10.318658797386908
-      command_upper_deg: 32.52430142751737
+      hard_lower_deg: -8.428610236831
+      hard_upper_deg: 33.54192335521011
+      command_lower_deg: -8.428610236831
+      command_upper_deg: 33.54192335521011
       velocity_rad_s: 3.1416
       effort_nm: 11.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 2.5
     cerb_r58_101_17:
-      hard_lower_deg: -178.00000000000537
-      hard_upper_deg: 178.00000000000537
-      command_lower_deg: -178.00000000000537
-      command_upper_deg: 178.00000000000537
+      hard_lower_deg: -177.99999607237967
+      hard_upper_deg: 177.99999607237967
+      command_lower_deg: -177.99999607237967
+      command_upper_deg: 177.99999607237967
       velocity_rad_s: 3.1416
       effort_nm: 45.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 3.0
     cerb_r58_101_18:
-      hard_lower_deg: -178.00000000000537
-      hard_upper_deg: 178.00000000000537
-      command_lower_deg: -178.00000000000537
-      command_upper_deg: 178.00000000000537
+      hard_lower_deg: -177.99999607237967
+      hard_upper_deg: 8.064438262245849
+      command_lower_deg: -177.99999607237967
+      command_upper_deg: 8.064438262245849
       velocity_rad_s: 3.1416
       effort_nm: 45.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 3.0
     cerb_r48_101_19:
-      hard_lower_deg: -178.00000000000537
-      hard_upper_deg: 178.00000000000537
-      command_lower_deg: -178.00000000000537
-      command_upper_deg: 178.00000000000537
+      hard_lower_deg: -177.99999607237967
+      hard_upper_deg: 177.99999607237967
+      command_lower_deg: -177.99999607237967
+      command_upper_deg: 177.99999607237967
       velocity_rad_s: 3.1416
       effort_nm: 11.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 2.5
     cerb_r48_101_20:
-      hard_lower_deg: -135.9999999999835
-      hard_upper_deg: 135.9999999999835
-      command_lower_deg: -135.9999999999835
-      command_upper_deg: 135.9999999999835
+      hard_lower_deg: -145.80664347956898
+      hard_upper_deg: 159.60547253860216
+      command_lower_deg: -145.80664347956898
+      command_upper_deg: 159.60547253860216
       velocity_rad_s: 3.1416
       effort_nm: 11.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 2.5
     cerb_r48_101_21:
-      hard_lower_deg: -178.00000000000537
-      hard_upper_deg: 178.00000000000537
-      command_lower_deg: -178.00000000000537
-      command_upper_deg: 178.00000000000537
+      hard_lower_deg: -177.99999607237967
+      hard_upper_deg: 177.99999607237967
+      command_lower_deg: -177.99999607237967
+      command_upper_deg: 177.99999607237967
       velocity_rad_s: 3.1416
       effort_nm: 11.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 2.5
     vaxor_2550_22:
-      hard_lower_deg: -36.52491118566499
-      hard_upper_deg: 36.46077292606206
-      command_lower_deg: -36.52491118566499
-      command_upper_deg: 36.46077292606206
+      hard_lower_deg: -82.36147983868607
+      hard_upper_deg: 92.29209893545251
+      command_lower_deg: -82.36147983868607
+      command_upper_deg: 92.29209893545251
       velocity_rad_s: 4.189
-      effort_nm: 1.15
+      effort_nm: 1.8
       plant:
         kp: 0.546
         kd: 68.25
-        current_limit_a: 0.8424908424908423
+        current_limit_a: 1.3186813186813184
     vaxor_2550_23:
-      hard_lower_deg: -43.126240685072496
-      hard_upper_deg: 46.175038528134884
-      command_lower_deg: -43.126240685072496
-      command_upper_deg: 46.175038528134884
+      hard_lower_deg: -79.8547321892092
+      hard_upper_deg: 99.7356228351151
+      command_lower_deg: -79.8547321892092
+      command_upper_deg: 99.7356228351151
       velocity_rad_s: 4.189
-      effort_nm: 1.15
+      effort_nm: 1.8
       plant:
         kp: 0.546
         kd: 68.25
-        current_limit_a: 0.8424908424908423
+        current_limit_a: 1.3186813186813184
     cerb_r58_101_24:
-      hard_lower_deg: -99.99999999998113
-      hard_upper_deg: 99.99999999998113
-      command_lower_deg: -99.99999999998113
-      command_upper_deg: 99.99999999998113
+      hard_lower_deg: -90.50584571335267
+      hard_upper_deg: 35.32227511202012
+      command_lower_deg: -90.50584571335267
+      command_upper_deg: 35.32227511202012
       velocity_rad_s: 3.1416
       effort_nm: 45.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 3.0
     cerb_r58_101_25:
-      hard_lower_deg: -63.999999999978755
-      hard_upper_deg: 63.999999999978755
-      command_lower_deg: -63.999999999978755
-      command_upper_deg: 63.999999999978755
+      hard_lower_deg: -16.47459925807364
+      hard_upper_deg: 54.076157774903685
+      command_lower_deg: -16.47459925807364
+      command_upper_deg: 54.076157774903685
       velocity_rad_s: 3.1416
       effort_nm: 45.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 3.0
     cerb_r58_101_26:
-      hard_lower_deg: -178.00000000000537
-      hard_upper_deg: 178.00000000000537
-      command_lower_deg: -178.00000000000537
-      command_upper_deg: 178.00000000000537
+      hard_lower_deg: -177.99999607237967
+      hard_upper_deg: 177.99999607237967
+      command_lower_deg: -177.99999607237967
+      command_upper_deg: 177.99999607237967
       velocity_rad_s: 3.1416
       effort_nm: 45.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 3.0
     cerb_r48_101_27:
-      hard_lower_deg: -148.00000000002248
-      hard_upper_deg: 148.00000000002248
-      command_lower_deg: -148.00000000002248
-      command_upper_deg: 148.00000000002248
+      hard_lower_deg: -141.23827909165237
+      hard_upper_deg: 155.978535103865
+      command_lower_deg: -141.23827909165237
+      command_upper_deg: 155.978535103865
       velocity_rad_s: 3.1416
       effort_nm: 11.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 2.5
     cerb_r48_101_28:
-      hard_lower_deg: -178.00000000000537
-      hard_upper_deg: 178.00000000000537
-      command_lower_deg: -178.00000000000537
-      command_upper_deg: 178.00000000000537
+      hard_lower_deg: -177.99999607237967
+      hard_upper_deg: 177.99999607237967
+      command_lower_deg: -177.99999607237967
+      command_upper_deg: 177.99999607237967
       velocity_rad_s: 3.1416
       effort_nm: 11.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 2.5
     cerb_r48_101_29:
-      hard_lower_deg: -40.00000000001537
-      hard_upper_deg: 40.00000000001537
-      command_lower_deg: -40.00000000001537
-      command_upper_deg: 40.00000000001537
+      hard_lower_deg: -113.08983664512675
+      hard_upper_deg: 127.33202044603217
+      command_lower_deg: -113.08983664512675
+      command_upper_deg: 127.33202044603217
       velocity_rad_s: 3.1416
       effort_nm: 11.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 2.5
     vaxor_2550_30:
-      hard_lower_deg: -106.00000000000063
-      hard_upper_deg: 106.00000000000063
-      command_lower_deg: -106.00000000000063
-      command_upper_deg: 106.00000000000063
+      hard_lower_deg: -107.88279620297784
+      hard_upper_deg: 107.73044672525255
+      command_lower_deg: -107.88279620297784
+      command_upper_deg: 107.73044672525255
       velocity_rad_s: 4.189
-      effort_nm: 1.15
+      effort_nm: 1.8
       plant:
         kp: 0.546
         kd: 68.25
-        current_limit_a: 0.8424908424908423
+        current_limit_a: 1.3186813186813184
     cerb_r58_101_31:
-      hard_lower_deg: -87.99999999999942
-      hard_upper_deg: 87.99999999999942
-      command_lower_deg: -87.99999999999942
-      command_upper_deg: 87.99999999999942
+      hard_lower_deg: -78.19727987945475
+      hard_upper_deg: 44.09569134996085
+      command_lower_deg: -78.19727987945475
+      command_upper_deg: 44.09569134996085
       velocity_rad_s: 3.1416
       effort_nm: 45.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 3.0
     cerb_r58_101_32:
-      hard_lower_deg: -63.999999999978755
-      hard_upper_deg: 63.999999999978755
-      command_lower_deg: -63.999999999978755
-      command_upper_deg: 63.999999999978755
+      hard_lower_deg: -53.460915694492215
+      hard_upper_deg: 16.38670753230057
+      command_lower_deg: -53.460915694492215
+      command_upper_deg: 16.38670753230057
       velocity_rad_s: 3.1416
       effort_nm: 45.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 3.0
     cerb_r58_101_33:
-      hard_lower_deg: -178.00000000000537
-      hard_upper_deg: 178.00000000000537
-      command_lower_deg: -178.00000000000537
-      command_upper_deg: 178.00000000000537
+      hard_lower_deg: -177.99999607237967
+      hard_upper_deg: 177.99999607237967
+      command_lower_deg: -177.99999607237967
+      command_upper_deg: 177.99999607237967
       velocity_rad_s: 3.1416
       effort_nm: 45.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 3.0
     cerb_r48_101_34:
-      hard_lower_deg: -148.00000000002248
-      hard_upper_deg: 148.00000000002248
-      command_lower_deg: -148.00000000002248
-      command_upper_deg: 148.00000000002248
+      hard_lower_deg: -155.978535103865
+      hard_upper_deg: 141.23827909165237
+      command_lower_deg: -155.978535103865
+      command_upper_deg: 141.23827909165237
       velocity_rad_s: 3.1416
       effort_nm: 11.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 2.5
     cerb_r48_101_35:
-      hard_lower_deg: -178.00000000000537
-      hard_upper_deg: 178.00000000000537
-      command_lower_deg: -178.00000000000537
-      command_upper_deg: 178.00000000000537
+      hard_lower_deg: -177.99999607237967
+      hard_upper_deg: 177.99999607237967
+      command_lower_deg: -177.99999607237967
+      command_upper_deg: 177.99999607237967
       velocity_rad_s: 3.1416
       effort_nm: 11.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 2.5
     cerb_r48_101_36:
-      hard_lower_deg: -40.00000000001537
-      hard_upper_deg: 40.00000000001537
-      command_lower_deg: -40.00000000001537
-      command_upper_deg: 40.00000000001537
+      hard_lower_deg: -108.59767564396256
+      hard_upper_deg: 131.68747371727815
+      command_lower_deg: -108.59767564396256
+      command_upper_deg: 131.68747371727815
       velocity_rad_s: 3.1416
       effort_nm: 11.0
       plant:
-        kp: 30.0
-        kd: 1.0
+        kp: 120.0
+        kd: 2.5
     vaxor_2550_37:
-      hard_lower_deg: -106.00000000000063
-      hard_upper_deg: 106.00000000000063
-      command_lower_deg: -106.00000000000063
-      command_upper_deg: 106.00000000000063
+      hard_lower_deg: -107.73044672525255
+      hard_upper_deg: 107.88279620297784
+      command_lower_deg: -107.73044672525255
+      command_upper_deg: 107.88279620297784
       velocity_rad_s: 4.189
-      effort_nm: 1.15
+      effort_nm: 1.8
       plant:
         kp: 0.546
         kd: 68.25
-        current_limit_a: 0.8424908424908423
+        current_limit_a: 1.3186813186813184
   motors:
   - motor: motor_01
     joint: waist_yaw

@@ -237,3 +237,93 @@ def test_decoupled_viewer_sync_never_blocks_tick(monkeypatch, tmp_path):
         if bridge is not None:
             bridge.destroy_node()
         module.rclpy.shutdown()
+
+
+def test_destroy_node_closes_viewer_and_main_handles_sigterm(monkeypatch, tmp_path):
+    import os
+    import signal
+    import threading
+    module = bridge_module(monkeypatch)
+    path = tmp_path / 'teardown_viewer.xml'
+    path.write_text("""
+      <mujoco><custom><text name="robot_sim_control_mode" data="viewer_position"/></custom>
+        <worldbody><body><joint name="j"/><geom size=".1" mass="1"/></body></worldbody>
+        <actuator><position joint="j" kp="12" kv="1.2"/></actuator>
+      </mujoco>""")
+    module.rclpy.init(args=['--ros-args', '-p', f'mujoco_model:={path}',
+                            '-p', 'headless:=true', '-p', 'position_input:=true',
+                            '-p', 'viewer_hz:=0.0'])
+    closed = []
+    try:
+        bridge = module.MujocoEffortBridge()
+        bridge._viewer_data = module.mujoco.MjData(bridge.model)
+        bridge.viewer = SimpleNamespace(
+            is_running=lambda: True,
+            sync=lambda: None,
+            close=lambda: closed.append(True),
+        )
+        bridge._viewer_thread = threading.Thread(
+            target=bridge._viewer_sync_loop, daemon=True)
+        bridge._viewer_thread.start()
+        bridge.destroy_node()
+        assert closed == [True]
+        assert bridge.viewer is None
+        assert not bridge._viewer_thread.is_alive()
+    finally:
+        if module.rclpy.ok():
+            module.rclpy.shutdown()
+
+    destroyed = []
+
+    class _FakeBridge:
+        def destroy_node(self):
+            destroyed.append(True)
+
+    monkeypatch.setattr(module, 'MujocoEffortBridge', _FakeBridge)
+    monkeypatch.setattr(module.rclpy, 'init', lambda: None)
+    monkeypatch.setattr(module.rclpy, 'ok', lambda: False)
+    monkeypatch.setattr(module.rclpy, 'spin', lambda _node: os.kill(os.getpid(), signal.SIGTERM))
+    module.main()
+    assert destroyed == [True]
+
+
+def test_decoupled_viewer_forwards_mouse_perturb_and_clears_on_release(monkeypatch, tmp_path):
+    module = bridge_module(monkeypatch)
+    path = tmp_path / 'perturb_effort.xml'
+    path.write_text("""
+      <mujoco>
+        <option timestep="0.002" gravity="0 0 0"/>
+        <worldbody>
+          <body name="arm" pos="0 0 1">
+            <joint name="j" axis="0 1 0"/>
+            <geom type="capsule" fromto="0 0 0 0 0 -0.5" size="0.05" mass="1"/>
+          </body>
+        </worldbody>
+        <actuator><motor joint="j" ctrlrange="-10 10"/></actuator>
+      </mujoco>""")
+    module.rclpy.init(args=['--ros-args', '-p', f'mujoco_model:={path}',
+                            '-p', 'headless:=true', '-p', 'viewer_hz:=0.0'])
+    try:
+        bridge = module.MujocoEffortBridge()
+        assert bridge._viewer_decoupled is True
+        module.mujoco.mj_forward(bridge.model, bridge.data)
+        bridge._viewer_data = module.mujoco.MjData(bridge.model)
+        pert = module.mujoco.MjvPerturb()
+        pert.select = 1
+        pert.active = int(module.mujoco.mjtPertBit.mjPERT_ROTATE)
+        pert.localmass = float(bridge.model.body_subtreemass[1])
+        pert.scale = 1.0
+        pert.refquat[:] = [0.96, 0.0, 0.28, 0.0]
+        viewer = SimpleNamespace(is_running=lambda: True, sync=lambda: None, perturb=pert)
+        bridge._capture_viewer_perturb(viewer)
+        bridge._tick()
+        assert float(bridge.data.qpos[0]) != 0.0
+        assert any(abs(v) > 0.0 for v in bridge.data.xfrc_applied[1])
+
+        pert.active = 0
+        bridge._capture_viewer_perturb(viewer)
+        bridge._tick()
+        assert all(v == 0.0 for v in bridge.data.xfrc_applied.ravel())
+    finally:
+        if module.rclpy.ok():
+            module.rclpy.shutdown()

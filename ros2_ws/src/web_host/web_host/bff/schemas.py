@@ -120,6 +120,7 @@ class ExecuteConfigRequest(BaseModel):
 
     request: dict[str, Any]
     timeout_ms: int = Field(default=10000, ge=500, le=60000)
+    model: str = Field(default='', max_length=128)
 
 
 class ServiceCallResponse(BaseModel):
@@ -152,7 +153,7 @@ class BenchGravityGainRequest(BaseModel):
 class NodeParametersRequest(BaseModel):
     """Atomic parameter update against an allowlisted ROS 2 node."""
 
-    node: Literal['/bench_manager', '/workbench_control', '/firmware_topic_bridge']
+    node: Literal['/bench_manager', '/workbench_control', '/firmware_topic_bridge', '/host_control/gravity_controller']
     parameters: list[dict[str, Any]]
 
 

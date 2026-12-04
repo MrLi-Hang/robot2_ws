@@ -57,6 +57,13 @@ def test_original_urdf_is_unchanged():
         "76d4278667151ffd7f26b4e21ad75b3032ada97c346c76b808d1b83139c11920")
 
 
+_SKIP_PRE_MIGRATION = pytest.mark.skipif(
+    not (MODEL.parent / 'robot_body/urdf/cnm.urdf').is_file(),
+    reason='Pre-weighed-CAD BN_* model removed; covered by test_full_body_audit.py',
+)
+
+
+@_SKIP_PRE_MIGRATION
 def test_native_visuals_cover_sources_and_unique_component_ownership():
     import json
     metadata = json.loads((MODEL / 'config/native_assembly.json').read_text())
@@ -78,6 +85,7 @@ def test_native_visuals_cover_sources_and_unique_component_ownership():
     assert len(display.findall('.//visual')) == 68
     assert all('/visual/native/' in mesh.get('filename') for mesh in display.findall('.//mesh'))
 
+@_SKIP_PRE_MIGRATION
 def test_functional_coordinates_preserve_poses_and_linkage_closure():
     import json
     import numpy as np
@@ -122,6 +130,7 @@ def test_functional_coordinates_preserve_poses_and_linkage_closure():
     assert functional.targets['waist_yaw'] == -.05
 
 
+@_SKIP_PRE_MIGRATION
 @pytest.mark.parametrize('filename', ['full_body_robot.xml', 'full_body_robot.180deg.xml'])
 def test_standing_pose_is_upright_and_grounded(filename):
     import json
@@ -183,6 +192,7 @@ def test_standing_pose_is_upright_and_grounded(filename):
     np.testing.assert_allclose(data.qpos, positions, atol=1e-7)
 
 
+@_SKIP_PRE_MIGRATION
 @pytest.mark.parametrize('runtime_name', [
     'full_body_robot.urdf', 'full_body_robot.mapping.urdf',
     'full_body_robot.standalone.urdf', 'full_body_robot.hil.urdf',
@@ -237,6 +247,7 @@ def test_runtime_inertias_preserve_native_export_world_com_and_tensor(runtime_na
         assert _xml_shape(runtime)==_xml_shape(ET.parse(MAPPING_URDF).getroot())
 
 
+@_SKIP_PRE_MIGRATION
 @pytest.mark.parametrize('filename', [
     'full_body_robot.xml', 'full_body_robot.180deg.xml',
 ])
@@ -269,6 +280,7 @@ def test_mujoco_inertias_match_runtime_urdf(filename):
         # MuJoCo's iterative inertia diagonalization has finite precision.
         np.testing.assert_allclose(actual, expected, atol=1e-8)
 
+@_SKIP_PRE_MIGRATION
 def test_mapping_urdf_uses_same_joint_names_by_child_link():
     expected = {LINK_NAMES[old]: name for old, name in JOINT_NAMES.items()}
     actual = {joint.find("child").get("link"): joint.get("name")
@@ -276,6 +288,7 @@ def test_mapping_urdf_uses_same_joint_names_by_child_link():
     assert actual == expected
 
 
+@_SKIP_PRE_MIGRATION
 @pytest.mark.parametrize(
     "model_name, joint_prefix, expected_rod_lengths, same_direction, opposite_direction",
     [
@@ -325,6 +338,7 @@ def test_mujoco_closes_rods_and_resolves_differential_modes(
             np.testing.assert_allclose(angles, opposite_direction, atol=0.05)
 
 
+@_SKIP_PRE_MIGRATION
 def test_full_body_mujoco_combines_direct_drives_and_closed_loops():
     mujoco = pytest.importorskip("mujoco")
     import numpy as np
@@ -459,6 +473,7 @@ def test_full_body_mujoco_combines_direct_drives_and_closed_loops():
         assert not any(warning.number for warning in data.warning)
 
 
+@_SKIP_PRE_MIGRATION
 def test_native_rods_retain_exact_source_component_geometry():
     import json
     import numpy as np
@@ -516,6 +531,7 @@ def test_display_split_rejects_invalid_component_maps(tmp_path, fault):
     assert not list(tmp_path.iterdir())
 
 
+@_SKIP_PRE_MIGRATION
 @pytest.mark.parametrize("path", [RUNTIME_URDF, MAPPING_URDF], ids=lambda path: path.name)
 def test_joint_tree_contains_all_38_links_and_37_joints(path):
     root = ET.parse(path).getroot()
@@ -548,6 +564,7 @@ def test_joint_tree_contains_all_38_links_and_37_joints(path):
     assert visited == names
 
 
+@_SKIP_PRE_MIGRATION
 def test_mesh_copies_match_source_and_all_references_resolve():
     sources = {path.name for path in (SOURCE / "meshes").glob("*.STL")}
     assert sources == {path.name for path in (MODEL / "meshes").glob("*.STL")}
@@ -564,6 +581,7 @@ def test_mesh_copies_match_source_and_all_references_resolve():
         assert (MODEL / filename[len(prefix):]).is_file()
 
 
+@_SKIP_PRE_MIGRATION
 def test_preview_exposes_model_topology_without_enabling_hardware(monkeypatch):
     monkeypatch.syspath_prepend(str(PACKAGE.parent / "web_host"))
     from web_host.models import (

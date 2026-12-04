@@ -18,7 +18,7 @@ function state(){
 }
 it('enables the online model motors using model gains',()=>{
   expect(api.jointPolicyTargets(state(),'arm',true,1100)).toEqual([
-    {motor_id:2,enabled:true,kp:30,kd:1,confirm_unprotected:false}]);
+    {motor_id:2,enabled:true,kp:30,kd:1,confirm_unprotected:false,max_spring_torque_nm:0}]);
 });
 it('enables individual motors without calibrated joint transmissions',()=>{
   const s=state();
@@ -40,7 +40,7 @@ it('enables a single online member of a differential group without a joint sessi
   s.transmissionStatus={last:0,data:null};
   s.commandStatus={last:0,data:null};
   expect(api.jointPolicyTargets(s,'arm',true,1100)).toEqual([
-    {motor_id:8,enabled:true,kp:12,kd:.5,confirm_unprotected:false}]);
+    {motor_id:8,enabled:true,kp:12,kd:.5,confirm_unprotected:false,max_spring_torque_nm:0}]);
   expect(api.jointPolicyTargets(s,'arm',false,4000).map(t=>t.motor_id)).toEqual([8,9]);
 });
 
@@ -58,7 +58,7 @@ it('allows disable with stale readiness and does not require gains',()=>{
   expect(api.jointPolicyTargets(s,'arm',true,1100)[0].kp).toBe(30);
   delete s.modelTransmissions.policy_defaults[2];
   expect(api.jointPolicyTargets(s,'arm',false,4000)).toEqual([
-    {motor_id:2,enabled:false,kp:0,kd:0,confirm_unprotected:false}]);
+    {motor_id:2,enabled:false,kp:0,kd:0,confirm_unprotected:false,max_spring_torque_nm:0}]);
   expect(()=>api.jointPolicyTargets(s,'arm',true,1100)).toThrow(/增益/);
 });
 
@@ -88,6 +88,21 @@ it('rejects stale runtime gains and mismatched host model identities',()=>{
   expect(api.jointPolicyTargets(s,'arm',false,1100)[0].enabled).toBe(false);
 });
 
+it('includes custom spring torque limits and preserves gravity mode on live updates',()=>{
+  const s:any = state();
+  s.springTorqueLimits = new Map([[2, 4.5]]);
+  expect(api.jointPolicyTargets(s,'arm',true,1100)[0].max_spring_torque_nm).toBe(4.5);
+  expect(api.springLimitPolicyTargets(s,'arm',[2],1100)).toEqual([]);
+  s.controlStates.byId.get(2).policy_enabled = true;
+  expect(api.springLimitPolicyTargets(s,'arm',[2],1100)).toEqual([
+    {motor_id:2,enabled:true,kp:30,kd:1,confirm_unprotected:false,max_spring_torque_nm:4.5},
+  ]);
+  s.commandStatus.data.mode = 'gravity';
+  expect(api.springLimitPolicyTargets(s,'arm',[2],1100)).toEqual([
+    {motor_id:2,enabled:true,kp:0,kd:0.3,confirm_unprotected:false,max_spring_torque_nm:4.5},
+  ]);
+});
+
 it('rejects wrong model metadata and invalid motor IDs before constructing policy targets',()=>{
   const s=state();
   expect(()=>api.jointPolicyTargets(s,'other',true,1100)).toThrow();
@@ -95,4 +110,40 @@ it('rejects wrong model metadata and invalid motor IDs before constructing polic
     s.modelTransmissions.groups[0].motors[0].id=id;
     expect(()=>api.jointPolicyTargets(s,'arm',true,1100)).toThrow(/ID/);
   }
+});
+
+it('falls back to model policy_defaults for online motors outside active control_groups',()=>{
+  const s=state();
+  s.controlStates.byId.set(8,{motor_id:8,online:true,policy_enabled:false,unified_fault_code:0});
+  s.motors.set(8,{});
+  s.modelTransmissions.policy_defaults={2:{kp:30,kd:1},8:{kp:0.008,kd:1}};
+  Object.assign(s.transmissionStatus.data,{
+    control_groups:[{name:'direct',joints:['elbow'],motors:[{id:2}]}],
+    policy_defaults:{2:{kp:40,kd:1.5}},
+  });
+  expect(api.jointPolicyTargets(s,'arm',true,1100)).toEqual([
+    {motor_id:2,enabled:true,kp:40,kd:1.5,confirm_unprotected:false,max_spring_torque_nm:0},
+    {motor_id:8,enabled:true,kp:0.008,kd:1,confirm_unprotected:false,max_spring_torque_nm:0},
+  ]);
+  // Motor inside control_groups with missing runtime gain still rejects rather than falling back.
+  s.transmissionStatus.data.policy_defaults={};
+  expect(()=>api.jointPolicyTargets(s,'arm',true,1100)).toThrow(/m2.*增益/);
+});
+
+it('excludes disabled_groups / disabled_motor_ids from enable and idle disable targets',()=>{
+  const s=state();
+  s.controlStates.byId.set(8,{motor_id:8,online:true,policy_enabled:false,unified_fault_code:0});
+  s.controlStates.byId.set(9,{motor_id:9,online:true,policy_enabled:false,unified_fault_code:0});
+  s.motors.set(8,{});
+  s.motors.set(9,{});
+  s.modelTransmissions.disabled_motor_ids=[8];
+  s.modelTransmissions.groups[1].disabled=true;
+  s.transmissionStatus.data.disabled_motor_ids=[9];
+  // Enable only targets m2, skipping disabled m8 and m9 even though m8/m9 have no gains.
+  expect(api.jointPolicyTargets(s,'arm',true,1100).map(t=>t.motor_id)).toEqual([2]);
+  // Disable skips disabled motors that are already off so allEnabled isn't poisoned.
+  expect(api.jointPolicyTargets(s,'arm',false,1100).map(t=>t.motor_id)).toEqual([2]);
+  // If a disabled motor happens to be enabled, disable still disarms it.
+  s.controlStates.byId.get(8).policy_enabled=true;
+  expect(api.jointPolicyTargets(s,'arm',false,1100).map(t=>t.motor_id)).toEqual([2,8]);
 });

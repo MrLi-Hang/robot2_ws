@@ -19,7 +19,7 @@ DST_MODEL = PKG_ROOT / 'models/full_body_robot'
 TEMPLATE_SPECS = {
     'cerb_r58_101': {'effort': 45.0, 'velocity': 3.1416},
     'cerb_r48_101': {'effort': 11.0, 'velocity': 3.1416},
-    'vaxor_2550': {'effort': 1.15, 'velocity': 4.189},
+    'vaxor_2550': {'effort': 1.8, 'velocity': 4.189},
 }
 MAX_SCAN_RAD = math.radians(178.0)  # 3.106686 rad
 COARSE_STEP_RAD = math.radians(2.0)

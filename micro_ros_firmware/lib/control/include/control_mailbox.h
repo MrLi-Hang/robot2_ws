@@ -58,7 +58,9 @@ typedef enum {
   // 载荷 = 待保存槽位位图，非空即可；哪些槽真有厂家保存码由内核按掩码决定。
   CONTROL_MAILBOX_CONFIG_SAVE_DEVICE_FLASH = 14U,
   CONTROL_MAILBOX_CONFIG_SET_T_MAX = 15U,
-  CONTROL_MAILBOX_CONFIG_SET_NODE_ID = 16U
+  CONTROL_MAILBOX_CONFIG_SET_NODE_ID = 16U,
+  CONTROL_MAILBOX_CONFIG_SET_KP_MAX = 17U,
+  CONTROL_MAILBOX_CONFIG_SET_KD_MAX = 18U
 } control_mailbox_config_kind_t;
 
 typedef struct {
@@ -107,8 +109,10 @@ typedef struct {
     uint32_t direction_raw;
     uint32_t t_max_raw;
     uint16_t new_node_id;
+    uint32_t kp_max_raw;
+    uint32_t kd_max_raw;
     // SAVE_DEVICE_FLASH：待保存槽位位图（1u << MOTOR_PROTOCOL_PARAM_SLOT_*）。
-    uint8_t save_slots;
+    uint16_t save_slots;
     control_mailbox_policy_t policy; // SET_POLICY
   } value;
 } control_mailbox_config_request_t;

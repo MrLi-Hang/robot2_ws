@@ -436,7 +436,7 @@ bool motor_bridge_create(rcl_node_t *node, rclc_executor_t *executor) {
     motor_bridge_destroy(node, executor); return false;
   }
   g_state_up = true;
-  (void)rmw_uros_set_publisher_session_timeout(rcl_publisher_get_rmw_handle(&g_state_pub), 5);
+  (void)rmw_uros_set_publisher_session_timeout(rcl_publisher_get_rmw_handle(&g_state_pub), 15);
 
   pub_opts.qos = qos_reliable(8);
   if (rcl_publisher_init(&g_event_pub, node,
@@ -445,7 +445,7 @@ bool motor_bridge_create(rcl_node_t *node, rclc_executor_t *executor) {
     motor_bridge_destroy(node, executor); return false;
   }
   g_event_up = true;
-  (void)rmw_uros_set_publisher_session_timeout(rcl_publisher_get_rmw_handle(&g_event_pub), 5);
+  (void)rmw_uros_set_publisher_session_timeout(rcl_publisher_get_rmw_handle(&g_event_pub), 10);
 
   if (rclc_executor_add_subscription(executor, &g_command_sub, &g_command_msg,
       command_cb, ON_NEW_DATA) != RCL_RET_OK) {

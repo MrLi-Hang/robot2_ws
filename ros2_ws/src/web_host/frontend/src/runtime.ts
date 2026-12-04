@@ -8,6 +8,7 @@ import * as device from "./core/device";
 import * as format from "./core/format";
 import * as actions from "./core/playback";
 import * as gravity from "./core/gravity_control";
+import * as motorEnable from "./core/motor_enable";
 import * as jointControl from "./core/joint_control";
 import * as jointList from "./panels/jointList";
 import * as arm from "./panels/arm";
@@ -46,7 +47,15 @@ export const snapshot = shallowRef<WorkbenchSnapshot>({
   fault: 0,
   motionAt: null,
   communication: { link: '未连接', clock: '未知', authority: '未知', detail: '' },
-  gravity: { enabled: null, active: false, blocked: '等待主机状态', pending: false },
+  gravity: {
+    enabled: null, active: false, mode: 'off', blocked: '等待主机状态', pending: false,
+    canReleaseHold: false, partial: false, controlledCount: 0, totalCount: 0, skippedJoints: [],
+    effortGain: null, jointEffortGains: {}, lockedJoints: [], returnMode: null,
+  },
+  motorEnable: {
+    hidden: false, checked: false, indeterminate: false, disabled: true,
+    showDisableButton: false, disableDisabled: true, title: '', statusText: '', warn: false, anyEnabled: false,
+  },
   session: "未获台架状态",
   mappingError: "",
 });
@@ -137,6 +146,7 @@ function updateSnapshot() {
     motionAt: lastMotionAt,
     communication: agent.describeAgentStatus(s),
     gravity: gravity.describeGravityControl(s, data.MODEL),
+    motorEnable: motorEnable.describeMotorEnable(s, data.MODEL),
     session: simulation
       ? `仿真进程：${simulation.state || "未知"}${s.conn.agent === "running" ? " · Agent 运行中" : ""}`
       : s.conn.agent === "running"
@@ -334,9 +344,37 @@ export const runtime = {
     if (disposed) return;
     data.setModel(name);
   },
-  async setGravityEnabled(enabled: boolean) {
+  async setGravityEnabled(enabled: boolean, effortGain = 1) {
     if (!initialized.value || disposed) throw new Error('工作区尚未就绪');
-    await gravity.setGravityEnabled(enabled);
+    await gravity.setGravityEnabled(enabled, effortGain);
+  },
+  async setGravityGain(gain: number) {
+    if (!initialized.value || disposed) throw new Error('工作区尚未就绪');
+    await gravity.setGravityGain(gain);
+  },
+  async setJointGravityGain(joint: string, gain: number | null) {
+    if (!initialized.value || disposed) throw new Error('工作区尚未就绪');
+    await gravity.setJointGravityGain(joint, gain);
+  },
+  async clearAllJointGravityGains(joints: string[]) {
+    if (!initialized.value || disposed) throw new Error('工作区尚未就绪');
+    await gravity.clearAllJointGravityGains(joints);
+  },
+  async applyReturnMode(config: gravity.ReturnModeConfig) {
+    if (!initialized.value || disposed) throw new Error('工作区尚未就绪');
+    await gravity.applyReturnMode(config);
+  },
+  async exitReturnMode() {
+    if (!initialized.value || disposed) throw new Error('工作区尚未就绪');
+    await gravity.exitReturnMode();
+  },
+  async setMotorEnabled(enabled: boolean) {
+    if (!initialized.value || disposed) throw new Error('工作区尚未就绪');
+    await motorEnable.setMotorEnabled(enabled);
+  },
+  releaseHold() {
+    if (!initialized.value || disposed) return false;
+    return gravity.releaseHold();
   },
   async readFirmwareParameter(name: string) {
     if (!initialized.value || disposed) throw new Error('工作区尚未就绪');
@@ -351,6 +389,20 @@ export const runtime = {
     if (disposed) return;
     data.store.selectedId = id;
     data.markDirty(data.DIRTY.SELECTED);
+  },
+  async setSpringTorqueLimit(id: number, limitNm: number) {
+    if (!initialized.value || disposed) throw new Error('工作区尚未就绪');
+    data.setSpringTorqueLimit(id, limitNm);
+    return motorEnable.applySpringTorqueLimits([id]);
+  },
+  async setAllSpringTorqueLimits(limitNm: number) {
+    if (!initialized.value || disposed) throw new Error('工作区尚未就绪');
+    const ids = [...new Set<number>(
+      (data.store.modelTransmissions?.groups || [])
+        .flatMap((g: any) => (g.motors || []).map((m: any) => Number(m.id))),
+    )].filter(id => Number.isInteger(id) && id >= 1 && id <= 64);
+    data.setAllSpringTorqueLimits(ids, limitNm);
+    return motorEnable.applySpringTorqueLimits(ids);
   },
   setNavigation(callback: (screen: string) => void) {
     navigation = callback;
@@ -389,6 +441,9 @@ export const runtime = {
   stopMotion() {
     if (!initialized.value || !ros.isConnected()) return false;
     const sent = ros.pub(format.TOPICS.stop ? 'stop' : 'stop', {}) || actions.stopAll();
+    if (sent && snapshot.value.gravity.enabled === true) {
+      void agent.stopGravityFeedforward().catch(() => {});
+    }
     notice.value = sent
       ? "已请求全部软停（停用运动控制器）；请核对设备反馈"
       : "停止请求未发送";

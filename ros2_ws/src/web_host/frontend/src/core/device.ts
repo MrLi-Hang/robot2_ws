@@ -1,5 +1,5 @@
 // 参数查询、失能态方向设置/驱动板保存、设零与故障清除。
-import { store, markDirty, DIRTY, paramReadState } from './store';
+import { store, markDirty, DIRTY, paramReadState, motorHasDeviceParams } from './store';
 import { SYS_CMD, MOTOR_ID_NONE, nsToHeader } from './format';
 import { executeConfig, fetchDeviceInfo, isConnected, getConnectionGeneration } from './ros';
 import { describeMotorState, policyControlError } from './motor_state';
@@ -21,9 +21,17 @@ function formatConfigResult(result: any, label: string) {
     ? '等待设备终态超时（设备可能仍在处理，不能据此判断已回滚）'
     : Number(result.status) === CONFIG_STATUS.BUSY ? '设备忙'
     : Number(result.status) === CONFIG_STATUS.CONFLICT ? 'request_id 冲突' : '设备拒绝';
+  const code = Number(result.error_code);
+  const codeHint = code === 3
+    ? '（该型号/协议不支持此操作）'
+    : code === 5
+      ? '（设备响应超时）'
+      : code === 12
+        ? '（型号未识别或未绑定）'
+        : '';
   return {
     ok: false, outcome: 'failed', result,
-    text: `${label}${statusText}：error_code=${result.error_code}，` +
+    text: `${label}${statusText}：error_code=${result.error_code}${codeHint}，` +
       `失败 ${result.failed_targets} 项 / 完成 ${result.completed_targets} 项`,
   };
 }
@@ -68,6 +76,24 @@ async function runSystemCommand(command: number, motorId: number | undefined, ti
 const zeroRequests = new Set<number>();
 const deviceRequests = new Set<number>();
 
+function hostControlBusy(): boolean {
+  const host = store.commandStatus.data;
+  if (!host) return false;
+  if (store.commandStatus.last > 0 && Date.now() - store.commandStatus.last > 2500) return false;
+  return ['switching', 'stopping', 'manual', 'trajectory', 'error'].includes(host.mode)
+    || Boolean(host.active_controllers?.length)
+    || Boolean(host.pending_goal_ids?.length);
+}
+
+async function settleAfterConfirm(): Promise<void> {
+  const prevAt = store.controlStates.at;
+  const deadline = Date.now() + 800;
+  while (Date.now() < deadline) {
+    await new Promise<void>(resolve => setTimeout(resolve, 40));
+    if (!isConnected() || store.controlStates.at > prevAt) return;
+  }
+}
+
 export function motorZeroError(id: number): string {
   if (!isConnected()) return '未连接 rosbridge';
   if (store.runtimeMode === 'readonly') return '当前工作台为只读模式';
@@ -79,9 +105,7 @@ export function motorZeroError(id: number): string {
   if (!actual.online) return `电机 ${id} 离线或状态超时`;
   if (actual.fault || !control || control.vendor_fault_code || control.control_lifecycle !== 2 || control.policy_enabled
       || control.motion_enabled || control.execution_state !== 1) return `请先失能电机 ${id} 并清除故障，再设零`;
-  const host = store.commandStatus.data;
-  if (host && (['switching', 'stopping', 'manual', 'trajectory', 'error'].includes(host.mode)
-      || host.active_controllers?.length || host.pending_goal_ids?.length)) return '请先停止主机关节控制，再设零';
+  if (hostControlBusy()) return '请先停止主机关节控制，再设零';
   return '';
 }
 
@@ -96,14 +120,15 @@ export function motorDeviceParameterError(id: number): string {
   if (!cache.valid || !state || state.state_age_ms + Date.now() - cache.at > 1500)
     return '请等待新的 MCU 电机反馈';
   if (!cache.sourceTimeNs || !store.configSessionId || String(cache.session) !== String(store.configSessionId)) return '请等待 MCU 同步时间与会话';
-  if (!store.commandStatus.data || Date.now() - store.commandStatus.last > 2500) return '请等待新的主机控制状态';
   return '';
 }
 
 export async function setMotorDirection(id: number, value: number) {
   const error = motorDeviceParameterError(id);
   if (error || ![0, 1].includes(value)) { setParamResult(false, error || '方向值无效'); return; }
+  const confirmAt = Date.now();
   if (!window.confirm(`将电机 ${id} 驱动力矩方向设置为 ${value ? 'CCW' : 'CW'}？\n不改变位置坐标、零点或限位。方向为易失参数，驱动板保存不能固化方向。`)) return;
+  if (Date.now() - confirmAt >= 300) await settleAfterConfirm();
   const changed = motorDeviceParameterError(id);
   if (changed) { setParamResult(false, changed); return; }
   deviceRequests.add(id);
@@ -123,10 +148,69 @@ export async function setMotorDirection(id: number, value: number) {
   } finally { deviceRequests.delete(id); markDirty(DIRTY.PARAMS); }
 }
 
+async function setMotorMitScale(
+  id: number,
+  field: 6 | 8 | 9,
+  value: number,
+  label: string,
+  sdoObj: string,
+  unit: string,
+): Promise<boolean> {
+  const error = motorDeviceParameterError(id);
+  if (error || !Number.isInteger(value) || value < 1 || value > 16777215) {
+    setParamResult(false, error || `${label}须为 1..16777215 整数`);
+    return false;
+  }
+  const confirmAt = Date.now();
+  if (!window.confirm(`将电机 ${id} 的 ${label}（${sdoObj}）设置为 ${value} ${unit}？\n将同步写入驱动板 RAM 并回读核验；如需掉电保持，请点击「保存电机参数」写入驱动板 Flash。`)) {
+    return false;
+  }
+  if (Date.now() - confirmAt >= 300) await settleAfterConfirm();
+  const changed = motorDeviceParameterError(id);
+  if (changed) { setParamResult(false, changed); return false; }
+  deviceRequests.add(id);
+  setParamResult(true, `电机 ${id} ${label}已请求，等待设备回读核验…`);
+  try {
+    const result = await runConfigService({
+      header: nsToHeader(store.controlStates.sourceTimeNs),
+      session_id: Number(store.configSessionId) || 0,
+      request_id: nextParamReq(),
+      kind: 0,
+      count: 1,
+      targets: [{ motor_id: id, field, value }],
+      command: 0,
+      motor_id: MOTOR_ID_NONE,
+    }, 10000, `电机 ${id} ${label}设置`);
+    if (!result.ok) {
+      setParamResult(false, result.text);
+      return false;
+    }
+    await loadParams();
+    setParamResult(true, `电机 ${id} ${label}已回读核验（${value} ${unit}）；如需掉电保持请保存电机参数`);
+    return true;
+  } finally { deviceRequests.delete(id); markDirty(DIRTY.PARAMS); }
+}
+
+export async function setMotorTMax(id: number, value: number): Promise<boolean> {
+  return setMotorMitScale(id, 6, value, 'T_max', '0x2546', 'N·m');
+}
+
+export async function setMotorKpMax(id: number, value: number): Promise<boolean> {
+  return setMotorMitScale(id, 8, value, 'Kp_max', '0x2544', 'N·m/rad');
+}
+
+export async function setMotorKdMax(id: number, value: number): Promise<boolean> {
+  return setMotorMitScale(id, 9, value, 'Kd_max', '0x2545', 'N·m·s/rad');
+}
+
 export async function saveMotorDeviceParameters(id: number) {
   const error = motorDeviceParameterError(id);
   if (error) { setParamResult(false, error); return; }
-  if (!window.confirm(`保存电机 ${id} 的驱动板参数？\n仅保存位置上下限、速度与电流上限；不保存方向，不写控制板存储。`)) return;
+  const confirmAt = Date.now();
+  if (!window.confirm(`保存电机 ${id} 的驱动板参数？\n将保存位置上下限、速度、电流上限与 T_max / Kp_max / Kd_max；不保存方向，不写控制板存储。`)) return;
+  if (Date.now() - confirmAt >= 300) await settleAfterConfirm();
+  const changed = motorDeviceParameterError(id);
+  if (changed) { setParamResult(false, changed); return; }
   deviceRequests.add(id);
   setParamResult(true, `电机 ${id} 驱动板保存已请求，等待设备事务终态…`);
   try {
@@ -139,7 +223,11 @@ export async function saveMotorDeviceParameters(id: number) {
 export async function setMotorZero(id: number) {
   const error = motorZeroError(id);
   if (error) { setParamResult(false, error); return; }
+  const confirmAt = Date.now();
   if (!window.confirm(`将电机 ${id} 的当前位置设为设备零点？\n设备位置限位对应的机械位置会随零点改变，请确认当前姿态与机械行程。`)) return;
+  if (Date.now() - confirmAt >= 300) await settleAfterConfirm();
+  const changed = motorZeroError(id);
+  if (changed) { setParamResult(false, changed); return; }
   zeroRequests.add(id);
   setParamResult(true, `电机 ${id} 设零已请求，等待设备确认…`);
   try {
@@ -152,6 +240,234 @@ export async function setMotorZero(id: number) {
   } finally { zeroRequests.delete(id); markDirty(DIRTY.PARAMS); }
 }
 
+export function onlineMotorIds(): number[] {
+  return [...store.motors.keys()]
+    .filter(id => Number.isInteger(id) && id >= 1 && id <= 64 && describeMotorState(store, id).online)
+    .sort((a, b) => a - b);
+}
+
+export function zeroEligibleMotorIds(): { eligible: number[]; skipped: number[] } {
+  return { eligible: onlineMotorIds(), skipped: [] };
+}
+
+export function allMotorsZeroError(ids = zeroEligibleMotorIds().eligible): string {
+  if (!isConnected()) return '未连接 rosbridge';
+  if (store.runtimeMode === 'readonly') return '当前工作台为只读模式';
+  if (!ids.length) return '暂无支持设备设零的在线电机';
+  for (const id of ids) {
+    const err = motorZeroError(id);
+    if (err) return err;
+  }
+  return '';
+}
+
+export async function setAllMotorsZero(): Promise<boolean> {
+  const { eligible: ids, skipped } = zeroEligibleMotorIds();
+  const error = allMotorsZeroError(ids);
+  if (error) { setParamResult(false, error); return false; }
+  const skipNote = skipped.length
+    ? `\n将自动跳过 ${skipped.length} 台不支持设备设零的电机（${skipped.map(id => `m${id}`).join('、')}）。`
+    : '';
+  const confirmAt = Date.now();
+  if (!window.confirm(
+    `将全部 ${ids.length} 台支持设零的在线电机（${ids.map(id => `m${id}`).join('、')}）的当前位置设为设备零点？${skipNote}\n` +
+    '设备位置限位对应的机械位置会随零点改变，请确认当前姿态与机械行程。',
+  )) return false;
+  if (Date.now() - confirmAt >= 300) await settleAfterConfirm();
+  const changed = allMotorsZeroError(ids);
+  if (changed) { setParamResult(false, changed); return false; }
+  for (const id of ids) zeroRequests.add(id);
+  markDirty(DIRTY.PARAMS);
+  const succeeded: number[] = [];
+  const failed: string[] = [];
+  try {
+    for (let index = 0; index < ids.length; index++) {
+      const id = ids[index]!;
+      if (!isConnected()) {
+        failed.push(`m${id}（连接已断开）`);
+        break;
+      }
+      setParamResult(true, `一键设零中（${index + 1}/${ids.length}：电机 ${id}）…`);
+      const result = await runSystemCommand(SYS_CMD.SET_ZERO, id, 10000, `电机 ${id} 设零`);
+      if (result?.ok) {
+        succeeded.push(id);
+      } else {
+        const suffix = Number(result?.result?.error_code) === 5 ? '（设备零位可能已改变，勿直接重试）' : '';
+        failed.push(`m${id}：${(result?.text || '未连接') + suffix}`);
+      }
+    }
+  } finally {
+    for (const id of ids) zeroRequests.delete(id);
+    markDirty(DIRTY.PARAMS);
+  }
+  const skippedSuffix = skipped.length ? `；已跳过 ${skipped.length} 台不支持设备设零的电机` : '';
+  if (!failed.length && succeeded.length === ids.length) {
+    setParamResult(true, `一键设零成功（已确认 ${succeeded.length}/${ids.length} 台），请核对实际位置与机械行程${skippedSuffix}`);
+    return true;
+  }
+  setParamResult(false, `一键设零完成：成功 ${succeeded.length}/${ids.length} 台，失败 ${failed.length} 台（${failed.join('；')}）${skippedSuffix}`);
+  return false;
+}
+
+export interface MitScaleDefaults {
+  tMax: number;
+  kpMax: number;
+  kdMax: number;
+}
+
+export const DEFAULT_CERB_MIT_SCALES: Record<'r58' | 'r48', MitScaleDefaults> = {
+  r58: { tMax: 45, kpMax: 100, kdMax: 20 },
+  r48: { tMax: 12, kpMax: 50, kdMax: 10 },
+};
+
+export function defaultMitScaleForModel(
+  modelName: string | undefined,
+): (MitScaleDefaults & { family: 'r58' | 'r48' }) | null {
+  const name = String(modelName || '').toLowerCase();
+  if (name === 'cerb_r58_101' || /\br58\b|cerb_r58/.test(name)) {
+    return { family: 'r58', ...DEFAULT_CERB_MIT_SCALES.r58 };
+  }
+  if (name === 'cerb_r48_101' || /\br48\b|cerb_r48/.test(name)) {
+    return { family: 'r48', ...DEFAULT_CERB_MIT_SCALES.r48 };
+  }
+  return null;
+}
+
+export interface GlobalMitTarget extends MitScaleDefaults {
+  id: number;
+  model: string;
+  family: 'r58' | 'r48';
+}
+
+export function globalMitTargetIds(): { eligible: GlobalMitTarget[]; skipped: number[] } {
+  const eligible: GlobalMitTarget[] = [];
+  const skipped: number[] = [];
+  for (const id of onlineMotorIds()) {
+    const topo = store.motors.get(id)?.topo;
+    const defaults = topo?.protocol === 1 && motorHasDeviceParams(id)
+      ? defaultMitScaleForModel(topo.model_name)
+      : null;
+    if (defaults) {
+      eligible.push({ id, model: String(topo.model_name || ''), ...defaults });
+    } else {
+      skipped.push(id);
+    }
+  }
+  return { eligible, skipped };
+}
+
+export function globalMitScaleError(ids = globalMitTargetIds().eligible.map(e => e.id)): string {
+  if (!isConnected()) return '未连接 rosbridge';
+  if (store.runtimeMode === 'readonly') return '当前工作台为只读模式';
+  if (!ids.length) return '暂无可匹配的在线 CERB 58/48 电机';
+  for (const id of ids) {
+    const err = motorDeviceParameterError(id);
+    if (err) return err;
+  }
+  return '';
+}
+
+export async function applyDefaultMitScalesToAllMotors(): Promise<boolean> {
+  const { eligible, skipped } = globalMitTargetIds();
+  const ids = eligible.map(e => e.id);
+  const error = globalMitScaleError(ids);
+  if (error) { setParamResult(false, error); return false; }
+
+  const r58Ids = eligible.filter(e => e.family === 'r58').map(e => e.id);
+  const r48Ids = eligible.filter(e => e.family === 'r48').map(e => e.id);
+  const lines: string[] = [];
+  if (r58Ids.length) {
+    lines.push(`• 58 电机（${r58Ids.length} 台：${r58Ids.map(id => `m${id}`).join('、')}）：T_max=45 N·m、Kp_max=100 N·m/rad、Kd_max=20 N·m·s/rad`);
+  }
+  if (r48Ids.length) {
+    lines.push(`• 48 电机（${r48Ids.length} 台：${r48Ids.map(id => `m${id}`).join('、')}）：T_max=12 N·m、Kp_max=50 N·m/rad、Kd_max=10 N·m·s/rad`);
+  }
+  const skipNote = skipped.length
+    ? `\n将自动跳过 ${skipped.length} 台非 CERB 58/48 电机（${skipped.map(id => `m${id}`).join('、')}）。`
+    : '';
+  const confirmAt = Date.now();
+  if (!window.confirm(
+    `一键下发默认量程并写入驱动板 Flash？\n\n${lines.join('\n')}${skipNote}\n\n` +
+    '将写入驱动板 RAM、自动写入 Flash（SAVE_DEVICE）并回读核验。',
+  )) return false;
+  if (Date.now() - confirmAt >= 300) await settleAfterConfirm();
+
+  const changed = globalMitScaleError(ids);
+  if (changed) { setParamResult(false, changed); return false; }
+
+  for (const id of ids) deviceRequests.add(id);
+  markDirty(DIRTY.PARAMS);
+  const allTargets = eligible.flatMap(e => [
+    { motor_id: e.id, field: 6 as const, value: e.tMax },
+    { motor_id: e.id, field: 8 as const, value: e.kpMax },
+    { motor_id: e.id, field: 9 as const, value: e.kdMax },
+  ]);
+  const MAX_TARGETS_PER_REQ = 16;
+  const chunks: typeof allTargets[] = [];
+  for (let i = 0; i < allTargets.length; i += MAX_TARGETS_PER_REQ) {
+    chunks.push(allTargets.slice(i, i + MAX_TARGETS_PER_REQ));
+  }
+  let totalCompleted = 0;
+  const ramErrors: string[] = [];
+  let flashSaved = 0;
+  const flashErrors: string[] = [];
+  try {
+    for (let batchIdx = 0; batchIdx < chunks.length; batchIdx++) {
+      const chunk = chunks[batchIdx]!;
+      if (!isConnected()) {
+        ramErrors.push('连接已断开');
+        break;
+      }
+      setParamResult(true, `一键下发默认量程中（第 ${batchIdx + 1}/${chunks.length} 批，共 ${allTargets.length} 项）…`);
+      const timeoutMs = Math.min(30000, Math.max(10000, chunk.length * 1500));
+      const res = await runConfigService({
+        header: nsToHeader(store.controlStates.sourceTimeNs),
+        session_id: Number(store.configSessionId) || 0,
+        request_id: nextParamReq(),
+        kind: 0,
+        count: chunk.length,
+        targets: chunk,
+        command: 0,
+        motor_id: MOTOR_ID_NONE,
+      }, timeoutMs, `默认量程第 ${batchIdx + 1}/${chunks.length} 批`);
+      totalCompleted += Number(res.result?.completed_targets) || 0;
+      if (!res.ok) ramErrors.push(res.text);
+    }
+
+    if (!ramErrors.length) {
+      for (let idx = 0; idx < eligible.length; idx++) {
+        const entry = eligible[idx]!;
+        if (!isConnected()) {
+          flashErrors.push(`m${entry.id}（连接已断开）`);
+          break;
+        }
+        setParamResult(true, `正在写入驱动板 Flash（${idx + 1}/${eligible.length}：电机 ${entry.id}）…`);
+        const saveRes = await runSystemCommand(SYS_CMD.SAVE_DEVICE, entry.id, 10000, `电机 ${entry.id} 写入 Flash`);
+        if (saveRes?.ok) flashSaved++;
+        else flashErrors.push(`m${entry.id}：${saveRes?.text || '未连接'}`);
+      }
+    }
+  } finally {
+    for (const id of ids) deviceRequests.delete(id);
+    markDirty(DIRTY.PARAMS);
+  }
+  if (totalCompleted > 0) await loadParams();
+  const skippedSuffix = skipped.length ? `；已跳过 ${skipped.length} 台非 CERB 58/48 电机` : '';
+  if (!ramErrors.length && !flashErrors.length) {
+    setParamResult(
+      true,
+      `已一键下发默认量程并写入 Flash（${eligible.length} 台 CERB 电机：58=${r58Ids.length} 台 [45/100/20]、48=${r48Ids.length} 台 [12/50/10]，已回读核验）${skippedSuffix}`,
+    );
+    return true;
+  }
+  if (ramErrors.length) {
+    setParamResult(false, `一键下发默认量程失败（已完成 ${totalCompleted}/${allTargets.length} 项，未写入 Flash：${ramErrors.join('；')}）`);
+    return false;
+  }
+  setParamResult(false, `默认量程已写入 RAM，但驱动板 Flash 保存部分失败（成功 ${flashSaved}/${eligible.length} 台：${flashErrors.join('；')}）${skippedSuffix}`);
+  return false;
+}
+
 export async function loadParams() {
   if (!isConnected()) return;
   setParamResult(true, '读取中…');
@@ -161,16 +477,24 @@ export async function loadParams() {
     setParamResult(false, `读取失败：${error?.message || '未收到 device_info——固件/agent 未就绪？'}`);
     return;
   }
-  const states = [...store.paramCache.keys()].map(id => ({ id, ...paramReadState(id) }));
-  const missing = states.filter(state => state.usable < 8);
-  if (!states.length || missing.length) {
-    setParamResult(false, `参数读取不完整：${states.length ? missing.map(state => `电机 ${state.id}（${state.usable}/8 项）`).join('、') : '没有电机参数'}。` +
-      '请检查电机型号识别和设备回读；ID/T_max 需要新版固件与桥接支持。收到报告不代表已读到有效参数。');
+  const allIds = [...store.paramCache.keys()];
+  const supported = allIds.filter(id => motorHasDeviceParams(id));
+  const unsupportedCount = allIds.length - supported.length;
+  const states = supported.map(id => ({ id, ...paramReadState(id) }));
+  const missing = states.filter(state => state.usable < 10);
+  if (!allIds.length || missing.length) {
+    setParamResult(false, `参数读取不完整：${allIds.length ? missing.map(state => `电机 ${state.id}（${state.usable}/10 项）`).join('、') : '没有电机参数'}。` +
+      '请检查电机型号识别和设备回读；ID/T_max/Kp_max/Kd_max 需要新版固件与桥接支持。收到报告不代表已读到有效参数。');
     return;
   }
-  const withDev = states.filter(state => state.device === 8).length;
+  if (!states.length) {
+    setParamResult(true, `已发现 ${unsupportedCount} 台软件限位电机（无驱动板参数对象）。`);
+    return;
+  }
+  const withDev = states.filter(state => state.device === 10).length;
+  const skippedSuffix = unsupportedCount ? `；另有 ${unsupportedCount} 台无驱动板参数（如 Vaxor）已跳过` : '';
   setParamResult(true, `已收到 ${states.length} 台有效参数：${withDev} 台完整驱动板回读，` +
-    `${states.length - withDev} 台含固件记录回落值。`);
+    `${states.length - withDev} 台含固件记录回落值${skippedSuffix}。`);
 }
 
 export async function refreshMotorParams() {
@@ -178,6 +502,17 @@ export async function refreshMotorParams() {
   const ids = [...new Set([...store.motors.keys(), ...store.paramCache.keys()])].sort((a, b) => a - b);
   const id = ids.includes(store.selectedId) ? store.selectedId : ids[0];
   if (id === undefined) { setParamResult(false, '尚未发现电机，无法回读参数'); return; }
+  if (!motorHasDeviceParams(id)) {
+    setParamResult(true, '读取中…');
+    try {
+      await fetchDeviceInfo(0);
+    } catch (error: any) {
+      setParamResult(false, `读取失败：${error?.message || '未收到 device_info——固件/agent 未就绪？'}`);
+      return;
+    }
+    setParamResult(true, `电机 ${id} 为软件限位协议（无驱动板参数对象），无需驱动板回读。`);
+    return;
+  }
   setParamResult(true, `正在回读电机 ${id} 的驱动板参数…`);
   const request = await runSystemCommand(SYS_CMD.REFRESH, id, 6000, '电机参数回读');
   if (!request) return;

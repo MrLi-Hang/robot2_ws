@@ -97,7 +97,7 @@ static void fill_view(const motor_control_entry_t *entry,
           ? motor_control_dev_mismatch_mask(entry)
           : 0U;
   for (uint8_t slot = 0U; slot < MOTOR_PROTOCOL_PARAM_SLOT_COUNT; ++slot) {
-    const uint8_t bit = (uint8_t)(1U << slot);
+    const uint16_t bit = (uint16_t)(1U << slot);
     view->dev_raw[slot] =
         (view->dev_raw_present & bit) != 0U ? entry->dev_raw[slot] : 0U;
     view->record_raw[slot] =
@@ -189,7 +189,7 @@ static void apply_stored_to_entry(motor_control_entry_t *entry,
 
   if (rec != NULL && entry->record_valid) {
     for (uint8_t slot = MOTOR_PROTOCOL_PARAM_SLOT_T_MAX; slot < MOTOR_PROTOCOL_PARAM_SLOT_COUNT; ++slot)
-      if (entry->record_raw_present & (1U << slot)) entry->record_si[slot] = (float)entry->record_raw[slot];
+      if (entry->record_raw_present & (uint16_t)(1U << slot)) entry->record_si[slot] = (float)entry->record_raw[slot];
   }
 
   // 无记录时仅完成 offered，不置 SEEN，允许后续捕获并套用真实记录。

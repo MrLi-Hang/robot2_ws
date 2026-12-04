@@ -5,6 +5,7 @@ import asyncio
 import collections
 from contextlib import asynccontextmanager
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -19,12 +20,18 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 
 from ..actions import bvh_directory, list_actions, read_action, save_action
-from ..models import enumerate_arm_models, model_motor_params, model_transmissions, motor_library
+from ..models import (
+    enumerate_arm_models,
+    model_motor_params,
+    model_transmissions,
+    motor_library,
+    sync_motor_params_yaml,
+)
 from ..motion import MotionJobs
 from ..motion_catalog import source_statuses
 from ..motion_playback import _load_trajectory
 from ..vdmocap_import import ImportConflict, import_capture
-from ..vdmocap_live import LiveStream
+from ..vdmocap_live import LiveStream, parse_live_endpoint
 from ..vdmocap_record import DEFAULT_SDK_DIR
 from .lease import ControlLeaseManager, LeaseAuthError, LeaseConflictError
 from .recorder import RosbagRecorder
@@ -213,7 +220,7 @@ def create_app(
     vdmocap_port: int = 7000,
     control_mode: Literal['bench', 'readonly'] = 'bench',
     robot_model: str = '',
-    lease_ttl_s: float = 3.0,
+    lease_ttl_s: float = 10.0,
     pin: str | None = None,
     broadcast_hz: float = 30.0,
 ) -> FastAPI:
@@ -610,12 +617,30 @@ def create_app(
     ) -> ServiceCallResponse:
         enforce_same_origin(request)
         _require_bench_owner(x_client_id, x_lease_token)
-        return await _call_ros_service(
+        svc_resp = await _call_ros_service(
             '/motor/execute_config',
             'can_bridge_msgs/srv/ExecuteConfig',
             {'request': body.request, 'timeout_ms': body.timeout_ms},
             timeout_s=(body.timeout_ms / 1000.0) + 2.0,
         )
+        cfg_res = svc_resp.result.get('result') if isinstance(svc_resp.result.get('result'), dict) else svc_resp.result
+        if (
+            svc_resp.ok
+            and isinstance(cfg_res, dict)
+            and int(body.request.get('kind', -1)) == 0
+            and int(cfg_res.get('status', -1)) == 1
+            and int(cfg_res.get('failed_targets', -1)) == 0
+        ):
+            target_model = (body.model or robot_model or 'full_body_robot').strip()
+            try:
+                sync_motor_params_yaml(
+                    target_model,
+                    body.request.get('targets') or body.request.get('param_targets') or [],
+                    root=models_root,
+                )
+            except Exception as exc:
+                logging.getLogger(__name__).warning('sync_motor_params_yaml failed: %s', exc)
+        return svc_resp
 
     @app.get('/api/bench/options', response_model=ServiceCallResponse)
     async def get_bench_options() -> ServiceCallResponse:
@@ -1017,6 +1042,10 @@ def create_app(
             or any(c not in '0123456789abcdef' for c in viewer)
         ):
             raise HTTPException(status_code=400, detail={'error': '实时预览会话标识无效'})
+        try:
+            target_ip, target_port = parse_live_endpoint(payload, live_stream.ip, live_stream.port)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail={'error': str(exc)}) from exc
         stop_ev = live_stream.acquire(viewer)
         if stop_ev is None:
             raise HTTPException(status_code=409, detail={'error': '实时接收端正在使用，请先停止原预览再重试'})
@@ -1033,7 +1062,7 @@ def create_app(
 
         def _worker() -> None:
             try:
-                live_stream.run(model, motion_jobs, _emit, stop_ev)
+                live_stream.run(model, motion_jobs, _emit, stop_ev, ip=target_ip, port=target_port)
             except Exception as exc:
                 _emit({'type': 'error', 'message': str(exc) or '实时预览已中断'})
             finally:

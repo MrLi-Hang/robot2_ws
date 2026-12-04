@@ -1307,6 +1307,8 @@ TEST_F(MicroRosSystemTest, MapsEffortAndClearsItAcrossControllerSwitches) {
   ASSERT_EQ(system->perform_command_mode_switch(effort_interfaces(), {}),
             hardware_interface::return_type::OK);
   EXPECT_DOUBLE_EQ(interfaces[2].get_value(), 0.0);
+  ASSERT_EQ(system->perform_command_mode_switch({}, effort_interfaces()),
+            hardware_interface::return_type::OK);
   stop_writer(*system);
   interfaces[2].set_value(1.0);
   ASSERT_EQ(system->write(rclcpp::Time(0), rclcpp::Duration(10ms)),
@@ -1388,17 +1390,60 @@ TEST_F(MicroRosSystemTest, NonlinearMissingOrStaleFeedbackStopsWholeSnapshot) {
   }
 }
 
-TEST_F(MicroRosSystemTest, EffortOnlyNeverDrivesAndManualSwitchDropsOldTorque) {
+TEST_F(MicroRosSystemTest, EffortOnlyDrivesWithMeasuredPoseAndManualSwitchDropsOldTorque) {
   auto system = initialized(effort_info());
   activate(*system, true);
   ASSERT_EQ(system->perform_command_mode_switch(effort_interfaces(), {}),
             hardware_interface::return_type::OK);
   auto interfaces = system->export_command_interfaces();
-  interfaces[2].set_value(1.0);
+  interfaces[2].set_value(0.8);
+  interfaces[5].set_value(-0.6);
+  ASSERT_EQ(system->write(rclcpp::Time(0), rclcpp::Duration(10ms)),
+            hardware_interface::return_type::OK);
+  spin_until_command(1);
+  ASSERT_EQ(commands_.size(), 1U);
+  ASSERT_EQ(commands_.back().targets.size(), 2U);
+  const auto model = robot_transmission::Model::load((root_ / "driver.yaml").string());
+  const auto measured = model.actuator_to_joint({
+    {"a", robot_transmission::Axis(double(0.2f))},
+    {"b", robot_transmission::Axis(double(-0.2f))}});
+  const auto expected = model.joint_to_actuator({
+    {"pitch", robot_transmission::Axis(measured.at("pitch").position, 0.0, 0.8)},
+    {"yaw", robot_transmission::Axis(measured.at("yaw").position, 0.0, -0.6)}});
+  for (const auto &target : commands_.back().targets) {
+    const auto &axis = expected.at(target.motor_id == 8 ? "a" : "b");
+    EXPECT_NEAR(target.position, axis.position, 1e-6);
+    EXPECT_NEAR(target.velocity, 0.0, 1e-6);
+    EXPECT_NEAR(target.effort, axis.effort, 1e-6);
+  }
+  // Effort-only mode tracks measured pose even if a joint rests slightly outside host position limits.
+  {
+    auto motion = motion_message();
+    motion.states[0].position = 2.5f;
+    motion.states[1].position = -2.5f;
+    motion_pub_->publish(motion);
+  }
+  publish_control(1, true);
+  ASSERT_EQ(system->read(rclcpp::Time(0), rclcpp::Duration(10ms)),
+            hardware_interface::return_type::OK);
+  ASSERT_EQ(system->write(rclcpp::Time(0), rclcpp::Duration(10ms)),
+            hardware_interface::return_type::OK);
+  spin_until_command(2);
+  ASSERT_EQ(commands_.back().targets.size(), 2U);
+
+  ASSERT_EQ(system->perform_command_mode_switch({}, effort_interfaces()),
+            hardware_interface::return_type::OK);
   ASSERT_EQ(system->write(rclcpp::Time(0), rclcpp::Duration(10ms)),
             hardware_interface::return_type::OK);
   ASSERT_TRUE(spin_until_target_count(0));
+
+  publish_motion();
+  publish_control(1, true);
+  ASSERT_EQ(system->read(rclcpp::Time(0), rclcpp::Duration(10ms)),
+            hardware_interface::return_type::OK);
   start_writer(*system);
+  ASSERT_EQ(system->perform_command_mode_switch(effort_interfaces(), {}),
+            hardware_interface::return_type::OK);
   interfaces[2].set_value(1.0);
   auto pve = all_command_interfaces();
   const auto effort = effort_interfaces();
@@ -1458,7 +1503,7 @@ TEST_F(MicroRosSystemTest, StopTopicParksClaimedControllersUntilFullRestartAndNe
             hardware_interface::return_type::OK);
   expect_snapshot(*system, 0);
   stop_writer(*system);
-  ASSERT_EQ(system->perform_command_mode_switch(effort_interfaces(), effort_interfaces()),
+  ASSERT_EQ(system->perform_command_mode_switch({}, effort_interfaces()),
             hardware_interface::return_type::OK);
   expect_snapshot(*system, 0);
 

@@ -116,7 +116,12 @@ bool motor_rt_submit_config(
     const control_mailbox_config_request_t *request) {
   if (!request || (request->kind != CONTROL_MAILBOX_CONFIG_REFRESH_PARAMS &&
       request->kind != CONTROL_MAILBOX_CONFIG_SET_ZERO &&
-      request->kind != CONTROL_MAILBOX_CONFIG_CLEAR_FAULT)) return false;
+      request->kind != CONTROL_MAILBOX_CONFIG_CLEAR_FAULT &&
+      request->kind != CONTROL_MAILBOX_CONFIG_SET_DIRECTION &&
+      request->kind != CONTROL_MAILBOX_CONFIG_SAVE_DEVICE_FLASH &&
+      request->kind != CONTROL_MAILBOX_CONFIG_SET_T_MAX &&
+      request->kind != CONTROL_MAILBOX_CONFIG_SET_KP_MAX &&
+      request->kind != CONTROL_MAILBOX_CONFIG_SET_KD_MAX)) return false;
   taskENTER_CRITICAL();
   const bool ok = control_mailbox_submit_config(&g_control_mailbox, request);
   taskEXIT_CRITICAL();
@@ -436,6 +441,9 @@ static void convert_config(const control_mailbox_config_request_t *in,
   out->kind = (motor_protocol_config_kind_t)in->kind;
   if (in->kind == CONTROL_MAILBOX_CONFIG_SET_DIRECTION) out->direction_raw = in->value.direction_raw;
   if (in->kind == CONTROL_MAILBOX_CONFIG_SAVE_DEVICE_FLASH) out->save_slots = in->value.save_slots;
+  if (in->kind == CONTROL_MAILBOX_CONFIG_SET_T_MAX) out->t_max_raw = in->value.t_max_raw;
+  if (in->kind == CONTROL_MAILBOX_CONFIG_SET_KP_MAX) out->kp_max_raw = in->value.kp_max_raw;
+  if (in->kind == CONTROL_MAILBOX_CONFIG_SET_KD_MAX) out->kd_max_raw = in->value.kd_max_raw;
 }
 
 static void control_boundary(uint32_t now_ms) {

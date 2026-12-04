@@ -184,6 +184,10 @@ export function createJointRow(
     if (Number.isFinite(value) && available) {
       slider.value = String(Math.min(bounds.upper, Math.max(bounds.lower, value)));
       if (draft !== null) draft = Number(slider.value);
+    } else if (available) {
+      slider.value = String(Math.min(bounds.upper, Math.max(bounds.lower, 0)));
+    } else {
+      slider.value = '0.5';
     }
     target.textContent = `目标 ${Number.isFinite(draft) ? formatVal(draft!, 3) : '--'} ${unitLabel()}`;
     const rejection = !sim && selected && store.commandStatus.data?.model === model

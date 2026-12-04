@@ -45,12 +45,16 @@ def _manager(
     can: tuple[dict[str, Any], ...] = (),
     serial: tuple[dict[str, Any], ...] = (),
     models: tuple[str, ...] = ('half_body_robot',),
+    ready_probe: Any = lambda _path: {'ok': True},
+    **kwargs: Any,
 ) -> MotorSimProcessManager:
     return MotorSimProcessManager(
         can_provider=lambda: list(can),
         serial_provider=lambda: list(serial),
         model_provider=lambda: list(models),
         systemd=SystemdUnits(runner=systemd),
+        ready_probe=ready_probe,
+        **kwargs,
     )
 
 
@@ -341,7 +345,8 @@ def test_multichannel_backend_validates_and_forwards_routes():
         can_provider=lambda: [], serial_provider=lambda: [],
         model_provider=lambda: ['half_body_robot'],
         usbcanfd_provider=lambda: [{'index': 0, 'accessible': True}],
-        systemd=SystemdUnits(runner=systemd))
+        systemd=SystemdUnits(runner=systemd),
+        ready_probe=lambda _path: {'ok': True})
     channels = [
         {'bus': 0, 'transport': 'usbcanfd', 'device': 0, 'channel': 0, 'ids': '*'},
         {'bus': 1, 'transport': 'usbcanfd', 'device': 0, 'channel': 1, 'ids': '10-18'},
@@ -362,7 +367,8 @@ def test_multichannel_rejects_inaccessible_usb_before_start():
         can_provider=lambda: [], serial_provider=lambda: [],
         model_provider=lambda: ['half_body_robot'],
         usbcanfd_provider=lambda: [{'index': 0, 'accessible': False}],
-        systemd=SystemdUnits(runner=systemd))
+        systemd=SystemdUnits(runner=systemd),
+        ready_probe=lambda _path: {'ok': True})
     with pytest.raises(PermissionError, match='USB'):
         manager.start(_request(transport='multi', sim_channels_json=json.dumps([
             {'bus': 0, 'transport': 'usbcanfd', 'device': 0, 'channel': 0, 'ids': '*'}])))
@@ -375,7 +381,8 @@ def test_multichannel_backend_accepts_channels_without_manual_ids():
         can_provider=lambda: [], serial_provider=lambda: [],
         model_provider=lambda: ['half_body_robot'],
         usbcanfd_provider=lambda: [{'index': 0, 'accessible': True}],
-        systemd=SystemdUnits(runner=systemd))
+        systemd=SystemdUnits(runner=systemd),
+        ready_probe=lambda _path: {'ok': True})
     channels = [
         {'bus': 0, 'transport': 'usbcanfd', 'device': 0, 'channel': 0},
         {'bus': 1, 'transport': 'usbcanfd', 'device': 0, 'channel': 1},
@@ -387,3 +394,101 @@ def test_multichannel_backend_accepts_channels_without_manual_ids():
     ]
     encoded = next(x for x in _exec_start(systemd) if x.startswith('sim_channels_json:='))
     assert json.loads(encoded.split(':=', 1)[1]) == status['config']['channels']
+
+
+def test_start_waits_for_fresh_control_socket_and_allows_waiting_sync(
+        canable: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    socket_path = tmp_path / 'motor-backend.sock'
+    # 预先放一个已监听的旧 socket（模拟手工进程残留）：start() 必须忽略旧 socket
+    # 直到新路径换绑后再探活，且在 waiting_sync（无对端）状态下仍判定就绪。
+    stale_seen: list[dict[str, Any]] = []
+    stale_srv, stale_thread = _serve_control_once(
+        str(socket_path), {'ok': True, 'stale': True}, stale_seen)
+    monkeypatch.setattr(
+        'bench_manager.motor_sim_manager._CONTROL_SOCKET', str(socket_path))
+
+    seen: list[dict[str, Any]] = []
+    holder: list[tuple[socket.socket, threading.Thread]] = []
+    clock = [0.0]
+
+    def fake_sleep(dt: float) -> None:
+        clock[0] += dt
+        if not holder:
+            # 保持 stale_srv 打开直到新 socket bind 完，模拟不同 inode（与真机一致）
+            socket_path.unlink()
+            holder.append(_serve_control_once(
+                str(socket_path),
+                {'ok': True, 'waiting_sync': True, 'motors': []},
+                seen,
+            ))
+
+    systemd = _systemd()
+    manager = _manager(
+        systemd, serial=_serial(canable), ready_probe=None,
+        ready_timeout_s=2.0, ready_poll_s=0.1,
+        clock=lambda: clock[0], sleep=fake_sleep,
+    )
+    try:
+        status = manager.start(_request(sim_tty=canable))
+    finally:
+        stale_srv.close()
+        for server, thread in holder:
+            thread.join(timeout=2)
+            server.close()
+
+    assert status['state'] == 'running'
+    assert stale_seen == []
+    assert seen == [{'cmd': 'status'}]
+
+
+def test_start_fails_fast_when_unit_exits_early_with_log_detail(canable: str) -> None:
+    import subprocess
+
+    class _CrashingSystemd(FakeSystemd):
+        def __call__(self, argv: list[str], timeout_s: float) -> subprocess.CompletedProcess:
+            res = super().__call__(argv, timeout_s)
+            if argv[0] == 'systemd-run':
+                self.properties[UNIT_MOTOR_BACKEND].update({
+                    'ActiveState': 'failed',
+                    'SubState': 'failed',
+                    'ExecMainStatus': '1',
+                })
+            elif argv[0] == 'journalctl':
+                return subprocess.CompletedProcess(
+                    argv, 0,
+                    'Traceback (most recent call last):\n'
+                    'RuntimeError: can1: 配置不符（data_sample: 0.781 != 0.8125）\n',
+                    '',
+                )
+            return res
+
+    systemd = _CrashingSystemd({UNIT_MOTOR_BACKEND: {'LoadState': 'not-found'}})
+    slept: list[float] = []
+    manager = _manager(
+        systemd, serial=_serial(canable),
+        ready_probe=lambda _path: (_ for _ in ()).throw(RuntimeError('不可用')),
+        sleep=slept.append,
+    )
+
+    with pytest.raises(RuntimeError, match='提前退出.*exit=1.*can1'):
+        manager.start(_request(sim_tty=canable))
+    assert slept == []
+
+
+def test_start_stops_hung_unit_when_control_socket_times_out(canable: str) -> None:
+    systemd = _systemd()
+    clock = [0.0]
+
+    def advance(dt: float) -> None:
+        clock[0] += dt
+
+    manager = _manager(
+        systemd, serial=_serial(canable),
+        ready_probe=lambda _path: (_ for _ in ()).throw(RuntimeError('模拟器控制通道不可用')),
+        ready_timeout_s=0.3, ready_poll_s=0.1,
+        clock=lambda: clock[0], sleep=advance,
+    )
+
+    with pytest.raises(RuntimeError, match='未就绪.*控制通道不可用'):
+        manager.start(_request(sim_tty=canable))
+    assert ['systemctl', '--user', 'stop', UNIT_MOTOR_BACKEND] in systemd.commands()

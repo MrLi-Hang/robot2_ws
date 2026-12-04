@@ -49,6 +49,48 @@ bool ArmModel::has_joint(const std::string & name) const noexcept {
          joint_names_.end();
 }
 
+std::vector<std::string> ArmModel::descendant_joint_names(
+    const std::string & name) const {
+  std::vector<std::string> descendants;
+  if (!model_.existJointName(name)) {
+    return descendants;
+  }
+  const pinocchio::JointIndex target = model_.getJointId(name);
+  if (target == 0) {
+    return descendants;
+  }
+  for (pinocchio::JointIndex id = 1;
+       id < static_cast<pinocchio::JointIndex>(model_.joints.size()); ++id) {
+    pinocchio::JointIndex cur = model_.parents[id];
+    while (cur > 0) {
+      if (cur == target) {
+        descendants.push_back(model_.names[id]);
+        break;
+      }
+      cur = model_.parents[cur];
+    }
+  }
+  return descendants;
+}
+
+std::vector<std::string> ArmModel::ancestor_joint_names(
+    const std::string & name) const {
+  std::vector<std::string> ancestors;
+  if (!model_.existJointName(name)) {
+    return ancestors;
+  }
+  const pinocchio::JointIndex target = model_.getJointId(name);
+  if (target == 0) {
+    return ancestors;
+  }
+  pinocchio::JointIndex cur = model_.parents[target];
+  while (cur > 0) {
+    ancestors.push_back(model_.names[cur]);
+    cur = model_.parents[cur];
+  }
+  return ancestors;
+}
+
 std::vector<std::string> ArmModel::apply_input(
     const std::vector<std::string> & names,
     const std::vector<double> & positions,

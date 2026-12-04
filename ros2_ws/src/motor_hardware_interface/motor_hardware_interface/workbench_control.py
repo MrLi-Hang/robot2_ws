@@ -13,6 +13,8 @@ import yaml
 
 from action_msgs.msg import GoalStatus
 from builtin_interfaces.msg import Duration
+from can_bridge_msgs.msg import MotorPolicyTarget, MotorSystemState
+from can_bridge_msgs.srv import SubmitPolicy
 from control_msgs.action import FollowJointTrajectory
 from control_msgs.msg import JointTolerance
 from controller_manager_msgs.srv import ListControllers, SwitchController
@@ -33,6 +35,10 @@ from std_msgs.msg import Empty, Int32, String
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 from .feedback_publisher import build_transmission_status
+from .helpers import (
+    analyze_gravity_subset, disabled_config_metadata,
+    gravity_ignored_joints, resolve_gravity_urdf,
+)
 from .transmission_bridge import parse_joint_limits
 
 FRESH_NS = 500_000_000
@@ -43,6 +49,13 @@ DYNAMIC_LIMIT_EPS = 1e-4
 TRAJECTORY_MAX_POINTS = 8192  # 与网页一致，按展开后的电机路点计数。
 HOLD_COMPLIANCE_RAD = 0.02  # 软停/重力顺从导致未指令关节或起点轻微越过耦合箱式限位的容差。
 COMPLIANCE_BULGE_RAD = 0.002  # 三次 Hermite 首段因实测初速度产生的轻微减速凸起容差。
+GRAVITY_KD_SCALE = 0.3
+VAXOR_KP_TO_WIRE = 0.001115 / (50.0 * 0.042 * 50.0 * 0.65)
+CERB_KP_MAX = 500.0
+VAXOR_KP_MAX = 0.65535
+RELEASE_HOLD_FRAME_ID = 'workbench-release-hold'
+POLICY_RETRY_MAX = 3
+POLICY_RETRY_DELAY_S = 0.06
 ACTION = '/host_control/trajectory_controller/follow_joint_trajectory'
 CHANNELS = ('position', 'velocity', 'effort')
 
@@ -74,12 +87,20 @@ class WorkbenchModel:
             hardware = yaml.safe_load(handle)['motor_hardware']
         motors = hardware['motors']
         self.policy_defaults = {}
+        self.motor_types = {}
         for name, motor_id in self.ids.items():
+            self.motor_types[motor_id] = str(motors[name].get('type') or '')
             command = motors[name].get('command') or {}
             gains = {key: command.get(key) for key in ('kp', 'kd')}
             if all(type(value) in (int, float) and math.isfinite(value) and value >= 0
                    for value in gains.values()):
                 self.policy_defaults[motor_id] = gains
+        self.group_by_name = {group.name: group for group in self.model.groups}
+        self.group_by_motor_id = {
+            self.ids[actuator]: group.name
+            for group in self.model.groups
+            for actuator in group.actuators
+        }
         root = ET.parse(urdf_file).getroot()
         joints = root.findall('joint')
         nodes = {joint.get('name'): joint for joint in joints}
@@ -139,6 +160,26 @@ class WorkbenchModel:
             for name in self.joint_names:
                 # 两次量化测量的差最多一格，再由同一传动 Model 换算到关节。
                 self.position_tolerance[name] += abs(delta[name].position - zero[name].position)
+        disabled_meta = disabled_config_metadata(config_file)
+        self.disabled_groups = list(disabled_meta['groups'])
+        self.disabled_joints = list(disabled_meta['joints'])
+        self.disabled_motor_ids = list(disabled_meta['motor_ids'])
+        gravity_urdf = resolve_gravity_urdf(urdf_file, self.joint_names)
+        ignored_gravity = gravity_ignored_joints(urdf_file, gravity_urdf, self.joint_names)
+        gravity_analysis = analyze_gravity_subset(
+            gravity_urdf, self.joint_names,
+            ignored_joints=ignored_gravity,
+            assumed_zero_joints=self.disabled_joints)
+        self.gravity_model_error = gravity_analysis['error']
+        self.gravity_eligible_joints = gravity_analysis['eligible_joints']
+        self.gravity_skipped_joints = gravity_analysis['skipped_joints']
+        eligible_set = set(self.gravity_eligible_joints)
+        self.gravity_eligible_motor_ids = {
+            self.ids[actuator]
+            for group in self.model.groups
+            if set(group.joints) <= eligible_set
+            for actuator in group.actuators
+        }
 
     def active_limits(self, positions, *, groups=None):
         selected = self.workspace.groups if groups is None else groups
@@ -175,14 +216,15 @@ class WorkbenchModel:
                     result[name] = Axis(grid_position, axis.velocity, axis.effort)
         return result
 
-    def _complete(self, targets, measured):
+    def _complete(self, targets, measured, *, commanded=None):
         if set(measured) != set(self.joint_names):
             raise ValueError('缺少全模型新鲜反馈')
+        explicit = set(targets) if commanded is None else set(commanded)
         result = {name: targets.get(name, Axis(measured[name].position))
                   for name in self.joint_names}
         for name, axis in result.items():
             lower, upper, velocity, effort = self.limits[name]
-            uncommanded = name not in targets
+            uncommanded = name not in explicit
             values = []
             for idx, (value, low, high) in enumerate(((axis.position, lower, upper),
                                                       (axis.velocity, -velocity, velocity),
@@ -204,7 +246,7 @@ class WorkbenchModel:
             result[name] = Axis(*values)
         # 其他组可原位保持；只校验本次会运动或施力的耦合组。
         moving_groups = [name for name, (joints, _, _, _) in self.workspace.groups.items()
-                         if any(joint in targets and (
+                         if any(joint in explicit and (
                                 result[joint].position != measured[joint].position
                                 or result[joint].velocity != 0. or result[joint].effort != 0.)
                                 for joint in joints)]
@@ -239,7 +281,7 @@ class WorkbenchModel:
         values = self._complete(self._motors(message.targets, measured), measured)
         return [getattr(values[name], channel) for name in self.joint_names for channel in CHANNELS]
 
-    def joint_target(self, message, measured, now_ns, previous=None):
+    def joint_target(self, message, measured, now_ns, previous=None, *, commanded=None):
         fresh(stamp_ns(message.header.stamp), now_ns)
         names = list(message.name)
         if (not names or len(names) != len(set(names)) or not set(names).issubset(self.joint_names)
@@ -247,7 +289,7 @@ class WorkbenchModel:
             raise ValueError('连续目标必须为模型内唯一关节及完整位置，不接受速度/力矩')
         targets = dict(previous or {})
         targets.update({name: Axis(value) for name, value in zip(names, message.position)})
-        values = self._complete(targets, measured)
+        values = self._complete(targets, measured, commanded=commanded)
         output = JointState(name=self.joint_names, position=[values[n].position for n in self.joint_names])
         output.header.stamp = message.header.stamp
         return output
@@ -788,6 +830,7 @@ class WorkbenchControl(Node):
         self.mapping = WorkbenchModel(self.config_file, self.urdf_file)
         self._urdf_limits = dict(self.mapping.limits)
         self.declare_parameter('joint_limits_json', '')
+        self.declare_parameter('return_mode_json', '')
         self._limits_confirmed = not bool(self.get_parameter('joint_limits_json').value)
         self._apply_joint_limits()
         self.add_on_set_parameters_callback(self._validate_joint_limits)
@@ -802,12 +845,32 @@ class WorkbenchControl(Node):
         self._feedback_received = 0.
         self._pending_follow = None
         self._follow_targets = {}
+        self._follow_commanded = set()
         self._follow_stamp = 0
         self._last_trajectory_state = TrajectoryStateSnapshot()
         self._waits, self._runs, self._switching = [], [], set()
+        self._deferred = []
         self._stop_future = self._poll_future = self._params_future = None
+        self._gravity_param_future = None
+        self._locked_joints_future = None
+        self._motor_session_id = 0
+        self._motor_state_stamp = None
+        self._motor_state_received = 0.0
+        self._policy_enabled_ids = set()
+        self._policy_mode = 'default'
         self._mode, self._reason, self._reject = 'stopped', '等待新目标', ''
         self._gravity_enabled = self._effort_gain = None
+        self._joint_effort_gains = {}
+        self._locked_joints = []
+        self._return_mode = {
+            'enabled': False,
+            'max_error_deg': 5.0,
+            'max_return_torque_nm': 2.0,
+            'kd_scale': 0.0,
+            'locked_groups': [],
+            'standard_angles_rad': {},
+        }
+        self._return_mode_dirty = False
         self._active = []
         self._controllers_ready = False
         self._last_dynamic_check = 0.0
@@ -826,12 +889,18 @@ class WorkbenchControl(Node):
         self._list = self.create_client(ListControllers, '/host_control/controller_manager/list_controllers')
         self._switch = self.create_client(SwitchController, '/host_control/controller_manager/switch_controller')
         self._params = self.create_client(GetParameters, '/host_control/gravity_controller/get_parameters')
+        self._set_gravity_params = self.create_client(
+            SetParametersAtomically, '/host_control/gravity_controller/set_parameters_atomically')
+        self._submit_policy = self.create_client(SubmitPolicy, '/motor/submit_policy')
         self._action = ActionClient(self, FollowJointTrajectory, ACTION)
         self._feedback_lock = threading.Lock()
         self._feedback_group = MutuallyExclusiveCallbackGroup()
         self.create_subscription(
             JointState, '/host_control/joint_states', self._on_feedback,
             qos_profile_sensor_data, callback_group=self._feedback_group)
+        self.create_subscription(
+            MotorSystemState, '/motor/state', self._locked(self._on_motor_state),
+            qos_profile_sensor_data)
         for kind, topic, callback, qos in (
             (JointState, '/control/joint_target', self._on_joint_target, 1),
             (JointTrajectory, '/control/trajectory', self._on_joint_trajectory, 10),
@@ -842,6 +911,7 @@ class WorkbenchControl(Node):
         ):
             self.create_subscription(kind, topic, self._locked(callback), qos)
         self.create_timer(.05, self._locked(self._tick))
+        self.create_timer(.25, self._locked(self._poll_gravity_params))
         self.create_timer(1., self._locked(self._poll))
         self._publish_status()
 
@@ -886,6 +956,75 @@ class WorkbenchControl(Node):
             executor.shutdown()
             client_node.destroy_node()
 
+    def _parse_return_mode(self, raw_json):
+        if not isinstance(raw_json, str) or not raw_json.strip():
+            raise ValueError('return_mode_json 必须为非空 JSON 字符串')
+        try:
+            doc = json.loads(raw_json)
+        except json.JSONDecodeError as error:
+            raise ValueError(f'return_mode_json 格式无效: {error}') from error
+        if not isinstance(doc, dict):
+            raise ValueError('return_mode_json 必须为 JSON 对象')
+        enabled = doc.get('enabled')
+        if type(enabled) is not bool:
+            raise ValueError('return_mode.enabled 必须为布尔值')
+        def _num(key, lo, hi, *, inclusive_lo=True):
+            val = doc.get(key)
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+                raise ValueError(f'return_mode.{key} 必须为有限数值')
+            fval = float(val)
+            if (fval < lo if inclusive_lo else fval <= lo) or fval > hi:
+                op = '>=' if inclusive_lo else '>'
+                raise ValueError(f'return_mode.{key} 必须满足 {op} {lo} 且 <= {hi}')
+            return fval
+        max_error_deg = _num('max_error_deg', 0.0, 180.0, inclusive_lo=False)
+        max_return_torque_nm = _num('max_return_torque_nm', 0.0, 1000.0)
+        kd_scale = _num('kd_scale', 0.0, 1.0)
+        raw_groups = doc.get('locked_groups', [])
+        if not isinstance(raw_groups, list):
+            raise ValueError('return_mode.locked_groups 必须为传动组名数组')
+        locked_groups = []
+        seen_groups = set()
+        for g in raw_groups:
+            if not isinstance(g, str) or g not in self.mapping.group_by_name:
+                raise ValueError(f'return_mode.locked_groups 包含未知传动组: {g}')
+            if g not in seen_groups:
+                seen_groups.add(g)
+                locked_groups.append(g)
+        raw_angles = doc.get('standard_angles_rad', {})
+        if not isinstance(raw_angles, dict):
+            raise ValueError('return_mode.standard_angles_rad 必须为关节角度映射')
+        unknown = set(raw_angles) - set(self.mapping.joint_names)
+        if unknown:
+            raise ValueError(f'return_mode.standard_angles_rad 包含未知关节: {sorted(unknown)[0]}')
+        angles = {}
+        for name in self.mapping.joint_names:
+            val = raw_angles.get(name, 0.0)
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+                raise ValueError(f'return_mode.standard_angles_rad.{name} 必须为有限数值')
+            angles[name] = float(val)
+        if enabled:
+            if self._connected_clients == 0 or self._stopping:
+                raise ValueError('客户端归零或正在停止，无法开启标准姿态回正')
+            if not self._controllers_ready:
+                raise ValueError('主机控制器未就绪，无法开启标准姿态回正')
+            if not self._policy_enabled_ids:
+                raise ValueError('请先开启整机使能')
+            if self._gravity_enabled is not True:
+                raise ValueError('请先开启重力补偿')
+            measured = self._measured()
+            msg = JointState(name=list(angles), position=list(angles.values()))
+            msg.header.stamp = self.get_clock().now().to_msg()
+            self.mapping.joint_target(msg, measured, self.get_clock().now().nanoseconds)
+        return {
+            'enabled': enabled,
+            'max_error_deg': max_error_deg,
+            'max_return_torque_nm': max_return_torque_nm,
+            'kd_scale': kd_scale,
+            'locked_groups': locked_groups,
+            'standard_angles_rad': angles,
+        }
+
     def _validate_joint_limits(self, parameters):
         with self._lock:
             try:
@@ -896,6 +1035,11 @@ class WorkbenchControl(Node):
                         if self._busy or self._runs or self._active:
                             raise ValueError('请先停止控制器，再修改关节限位')
                         self._sync_hardware_limits(self._joint_limits(parameter.value))
+                    elif parameter.name == 'return_mode_json':
+                        if len(parameters) != 1:
+                            raise ValueError('标准姿态回正参数需单独原子提交')
+                        self._return_mode = self._parse_return_mode(parameter.value)
+                        self._return_mode_dirty = True
             except ValueError as error:
                 return SetParametersResult(successful=False, reason=str(error))
             return SetParametersResult(successful=True)
@@ -937,6 +1081,177 @@ class WorkbenchControl(Node):
         if self._joint_pub:
             self._joint_pub.publish(message)
 
+    def _on_motor_state(self, message):
+        had_enabled = bool(self._policy_enabled_ids)
+        configured_ids = set(self.mapping.ids.values())
+        enabled_ids = {
+            int(s.motor_id) for s in message.control_states
+            if int(s.motor_id) in configured_ids
+            and s.policy_enabled and s.online and s.unified_fault_code == 0
+        }
+        self._motor_session_id = int(message.session_id)
+        self._motor_state_stamp = message.header.stamp
+        self._motor_state_received = time.monotonic()
+        self._policy_enabled_ids = enabled_ids
+        if not had_enabled and self._policy_enabled_ids:
+            self._reject = ''
+        if had_enabled and not self._policy_enabled_ids:
+            self._policy_mode = 'default'
+            self._clear_return_mode_state()
+            if self._gravity_enabled is True:
+                self._turn_off_gravity_param()
+            if self._mode in ('gravity', 'follow', 'trajectory', 'return') and not self._stopping:
+                self._stop('电机已失能', broadcast=False)
+            self._publish_status(only_if_changed=True)
+        elif (self._mode == 'stopped' and not self._busy and not self._stopping
+              and not self._reject and self._can_enter_gravity()):
+            self._enter_gravity('零重力模式')
+
+    def _turn_off_gravity_param(self):
+        if not self._set_gravity_params.service_is_ready():
+            return
+        if self._gravity_param_future is not None and not self._gravity_param_future.done():
+            return
+        request = SetParametersAtomically.Request(parameters=[
+            Parameter('enabled', value=False).to_parameter_msg(),
+            Parameter('effort_gain', value=0.0).to_parameter_msg(),
+        ])
+        future = self._set_gravity_params.call_async(request)
+        self._gravity_param_future = future
+        def done(fut):
+            if self._gravity_param_future is fut:
+                self._gravity_param_future = None
+            try:
+                if fut.result().result.successful:
+                    self._poll_gravity_params()
+            except Exception:
+                pass
+        future.add_done_callback(self._locked(done))
+
+    def _can_enter_gravity(self, *, ignore_mode=False):
+        if (self._gravity_enabled is not True or not self._controllers_ready
+                or self._stopping or (not ignore_mode and self._busy)
+                or self._connected_clients == 0):
+            return False
+        if (self._motor_session_id <= 0
+                or time.monotonic() - self._motor_state_received > 1.0
+                or not self._policy_enabled_ids):
+            return False
+        if (not self._list.service_is_ready() or not self._switch.service_is_ready()
+                or not self._submit_policy.service_is_ready()):
+            return False
+        try:
+            self._measured()
+        except ValueError:
+            return False
+        return True
+
+    def _set_gravity_locked_joints(self, locked_joints):
+        locked_list = list(locked_joints)
+        self._locked_joints = locked_list
+        if not hasattr(self, '_set_gravity_params') or not self._set_gravity_params.service_is_ready():
+            return
+        request = SetParametersAtomically.Request(parameters=[
+            Parameter('locked_joints', value=locked_list).to_parameter_msg(),
+        ])
+        future = self._set_gravity_params.call_async(request)
+        self._locked_joints_future = future
+        def done(fut):
+            if getattr(self, '_locked_joints_future', None) is fut:
+                self._locked_joints_future = None
+            try:
+                if fut.result().result.successful:
+                    self._poll_gravity_params()
+            except Exception:
+                pass
+        future.add_done_callback(self._locked(done))
+
+    def _clear_return_mode_state(self):
+        if hasattr(self, '_return_mode') and self._return_mode.get('enabled'):
+            self._return_mode['enabled'] = False
+        self._return_mode_dirty = False
+        if getattr(self, '_locked_joints', None):
+            self._set_gravity_locked_joints([])
+
+    def _build_policy_request(self, mode):
+        request = SubmitPolicy.Request(session_id=self._motor_session_id)
+        if self._motor_state_stamp is not None:
+            request.header.stamp = self._motor_state_stamp
+        eligible_ids = getattr(self.mapping, 'gravity_eligible_motor_ids', None)
+        reset_spring = getattr(self, '_policy_mode', 'default') == 'return' and mode != 'return'
+        return_cfg = getattr(self, '_return_mode', {}) or {}
+        locked_groups = set(return_cfg.get('locked_groups') or ())
+        max_error_deg = float(return_cfg.get('max_error_deg', 5.0) or 5.0)
+        max_return_torque = float(return_cfg.get('max_return_torque_nm', 2.0) or 0.0)
+        kd_scale = float(return_cfg.get('kd_scale', 0.0) or 0.0)
+        group_by_mid = getattr(self.mapping, 'group_by_motor_id', {})
+        motor_types = getattr(self.mapping, 'motor_types', {})
+        for mid in sorted(self._policy_enabled_ids):
+            gains = self.mapping.policy_defaults.get(mid) or {}
+            kp_def = float(gains.get('kp', 0.0) or 0.0)
+            kd_def = float(gains.get('kd', 0.0) or 0.0)
+            if mode == 'return':
+                if group_by_mid.get(mid) in locked_groups:
+                    kp = kp_def
+                    kd = kd_def
+                    spring_cap = MotorPolicyTarget.SPRING_TORQUE_UNLIMITED
+                elif max_return_torque <= 0.0:
+                    kp = 0.0
+                    kd = kd_def * kd_scale
+                    spring_cap = MotorPolicyTarget.SPRING_TORQUE_UNLIMITED
+                else:
+                    kp_joint = max_return_torque / math.radians(max_error_deg)
+                    if str(motor_types.get(mid, '')).startswith('vaxor'):
+                        kp = min(kp_joint * VAXOR_KP_TO_WIRE, VAXOR_KP_MAX)
+                    else:
+                        kp = min(kp_joint, CERB_KP_MAX)
+                    kd = kd_def * kd_scale
+                    spring_cap = float(max_return_torque)
+            else:
+                use_gravity_gains = mode == 'gravity' and (eligible_ids is None or mid in eligible_ids)
+                kp = 0.0 if use_gravity_gains else kp_def
+                kd = kd_def * GRAVITY_KD_SCALE if use_gravity_gains else kd_def
+                spring_cap = (MotorPolicyTarget.SPRING_TORQUE_UNLIMITED
+                              if reset_spring else MotorPolicyTarget.SPRING_TORQUE_KEEP)
+            request.targets.append(MotorPolicyTarget(
+                motor_id=mid, enabled=True, kp=kp, kd=kd, confirm_unprotected=True,
+                max_spring_torque_nm=spring_cap))
+        return request
+
+    def _switch_policy_gains(self, target_mode, epoch, on_done, on_error=None, *, _attempt=0, force=False):
+        if not force and target_mode == self._policy_mode:
+            on_done()
+            return
+        if not self._policy_enabled_ids or self._motor_session_id <= 0:
+            if target_mode == 'default':
+                self._policy_mode = 'default'
+                on_done()
+            else:
+                (on_error or self._fail)('电机未使能，无法切换刚度策略')
+            return
+        if not self._submit_policy.service_is_ready():
+            (on_error or self._fail)('电机策略服务 /motor/submit_policy 不可达')
+            return
+        future = self._submit_policy.call_async(self._build_policy_request(target_mode))
+        def done(result):
+            if not result.accepted:
+                reason = result.reason or 'MCU 拒绝刚度策略切换'
+                if _attempt < POLICY_RETRY_MAX and 'mailbox' in reason.lower():
+                    self.get_logger().warning(
+                        f'MCU 策略邮箱忙，{int(POLICY_RETRY_DELAY_S * 1000)}ms 后重试 '
+                        f'({_attempt + 1}/{POLICY_RETRY_MAX}): {reason}')
+                    self._deferred.append((
+                        time.monotonic() + POLICY_RETRY_DELAY_S,
+                        epoch,
+                        lambda: self._switch_policy_gains(
+                            target_mode, epoch, on_done, on_error=on_error, _attempt=_attempt + 1, force=force),
+                    ))
+                    return
+                raise ValueError(reason)
+            self._policy_mode = target_mode
+            on_done()
+        self._watch(future, epoch, '切换电机刚度策略', done, on_error=on_error)
+
     def _on_client_count(self, message):
         self._connected_clients = max(0, message.data)
         if self._connected_clients == 0:
@@ -956,12 +1271,14 @@ class WorkbenchControl(Node):
     def _clear_follow(self):
         self._pending_follow = None
         self._follow_targets = {}
+        self._follow_commanded = set()
         self._follow_stamp = 0
 
     def _build_follow(self, measured, now):
         if self._pending_follow is None:
             raise ValueError('连续目标已取消')
-        return self.mapping.joint_target(self._pending_follow, measured, now)
+        return self.mapping.joint_target(
+            self._pending_follow, measured, now, commanded=self._follow_commanded)
 
     def _publish_follow(self, output):
         if not self._follow_pub.get_subscription_count():
@@ -978,16 +1295,22 @@ class WorkbenchControl(Node):
             stamp = stamp_ns(message.header.stamp)
             if stamp < self._input_floor_ns or stamp <= self._follow_stamp:
                 raise ValueError('连续目标早于停止或已接收目标')
-            output = self.mapping.joint_target(message, self._measured(),
-                self.get_clock().now().nanoseconds, self._follow_targets)
+            next_commanded = self._follow_commanded | set(message.name)
+            output = self.mapping.joint_target(
+                message, self._measured(),
+                self.get_clock().now().nanoseconds,
+                self._follow_targets, commanded=next_commanded)
         except ValueError as error:
             self._reject_input(error)
             return
         self._pending_follow = output
         self._follow_targets = {name: Axis(value) for name, value in zip(output.name, output.position)}
+        self._follow_commanded = next_commanded
         self._follow_stamp = stamp
         if self._busy:
             return  # The in-flight switch will publish only this latest admitted target.
+        if self._mode == 'return':
+            self._clear_return_mode_state()
         if self._mode == 'follow':
             try:
                 self._publish_follow(output)
@@ -999,7 +1322,10 @@ class WorkbenchControl(Node):
 
     def _on_joint_trajectory(self, message):
         if not message.joint_names and not message.points:
-            self._cancel()
+            if message.header.frame_id == RELEASE_HOLD_FRAME_ID:
+                self._release_hold('已释放保持')
+            else:
+                self._cancel()
             return
         identity = message.header.frame_id
         raw_linear = False
@@ -1074,6 +1400,8 @@ class WorkbenchControl(Node):
             return False
         if mode != 'follow':
             self._clear_follow()
+        if mode != 'return':
+            self._clear_return_mode_state()
         self._epoch += 1
         epoch = self._epoch
         self._busy, self._mode, self._reason, self._reject = True, 'switching', '校验并切换控制器', ''
@@ -1091,7 +1419,8 @@ class WorkbenchControl(Node):
         controllers = {c.name: c for c in response.controller}
         if not set(self.motion_names).issubset(controllers):
             raise ValueError('controller manager 缺少配置的运动控制器')
-        desired = (['follow_controller', 'gravity_controller'] if mode == 'follow'
+        desired = (['gravity_controller'] if mode == 'gravity'
+                   else ['follow_controller', 'gravity_controller'] if mode in ('follow', 'return')
                    else ['trajectory_controller', 'gravity_controller'])
         for name in desired:
             c = controllers[name]
@@ -1113,26 +1442,29 @@ class WorkbenchControl(Node):
         def confirm(_=None):
             self._watch(self._list.call_async(ListControllers.Request()), epoch, '确认控制器状态',
                 lambda result: self._execute(result, mode, build, run, epoch))
-        if not activate and not deactivate:
-            confirm()
-            return
-        request = SwitchController.Request(activate_controllers=activate, deactivate_controllers=deactivate,
-            strictness=SwitchController.Request.STRICT, timeout=Duration(sec=1))
-        future = self._switch.call_async(request)
-        self._switching.add(future)
-        def switched(result):
-            self._switching.discard(future)
-            if not result.ok:
-                raise ValueError('STRICT 控制器切换失败')
-            confirm()
-        def late(_):
-            self._switching.discard(future)
-            self._request_stop()
-        def failed(reason):
-            if future.done():
+        def proceed():
+            if not activate and not deactivate:
+                confirm()
+                return
+            request = SwitchController.Request(activate_controllers=activate, deactivate_controllers=deactivate,
+                strictness=SwitchController.Request.STRICT, timeout=Duration(sec=1))
+            future = self._switch.call_async(request)
+            self._switching.add(future)
+            def switched(result):
                 self._switching.discard(future)
-            self._fail(reason)
-        self._watch(future, epoch, '切换控制器', switched, late=late, on_error=failed)
+                if not result.ok:
+                    raise ValueError('STRICT 控制器切换失败')
+                confirm()
+            def late(_):
+                self._switching.discard(future)
+                self._request_stop()
+            def failed(reason):
+                if future.done():
+                    self._switching.discard(future)
+                self._fail(reason)
+            self._watch(future, epoch, '切换控制器', switched, late=late, on_error=failed)
+        self._switch_policy_gains('return' if mode == 'return' else 'default',
+                                  epoch, proceed, force=(mode == 'return'))
 
     def _execute(self, response, mode, build, run, epoch):
         controllers, desired = self._controllers(response, mode)
@@ -1140,9 +1472,10 @@ class WorkbenchControl(Node):
         if set(self._active) != set(desired):
             raise ValueError('实际 active 控制器不符合互斥控制模式')
         output = build(self._measured(), self.get_clock().now().nanoseconds)
-        if mode == 'follow':
+        if mode in ('follow', 'return'):
             self._publish_follow(output)
-            self._busy, self._mode, self._reason = False, mode, '连续目标跟随中'
+            self._busy, self._mode = False, mode
+            self._reason = '标准姿态回正中' if mode == 'return' else '连续目标跟随中'
         else:
             if not self._action.server_is_ready():
                 raise ValueError('JTC action 服务不可达')
@@ -1199,6 +1532,123 @@ class WorkbenchControl(Node):
                   f'JTC 中止/失败 {result.result.error_code}: {result.result.error_string}')
         self._finish(run, success and not canceled, reason, failed=not success and not canceled)
 
+    def _enter_gravity(self, reason='零重力模式'):
+        if self._stopping or self._connected_clients == 0:
+            return
+        if not self._list.service_is_ready() or not self._switch.service_is_ready():
+            return
+        self._clear_follow()
+        self._clear_return_mode_state()
+        self._epoch += 1
+        epoch = self._epoch
+        self._busy, self._mode, self._reason, self._reject = True, 'switching', '切换至零重力模式', ''
+        self._publish_status()
+        def execute(result):
+            controllers, _ = self._controllers(result, 'gravity')
+            self._active = [name for name in self.motion_names if controllers[name].state == 'active']
+            if set(self._active) != {'gravity_controller'}:
+                raise ValueError('实际 active 控制器不符合零重力模式')
+            self._busy, self._mode, self._reason = False, 'gravity', reason
+            self._publish_status()
+        def confirm(_=None):
+            self._watch(self._list.call_async(ListControllers.Request()), epoch, '确认零重力控制器状态', execute)
+        def prepare(response):
+            controllers, desired = self._controllers(response, 'gravity')
+            from_hold = any(controllers[n].state == 'active'
+                            for n in ('follow_controller', 'trajectory_controller'))
+            activate = [n for n in desired if controllers[n].state != 'active']
+            deactivate = [n for n in self.motion_names if n not in desired and controllers[n].state == 'active']
+            def switch_controllers():
+                if not activate and not deactivate:
+                    if from_hold:
+                        self._switch_policy_gains('gravity', epoch, confirm)
+                    else:
+                        confirm()
+                    return
+                request = SwitchController.Request(
+                    activate_controllers=activate, deactivate_controllers=deactivate,
+                    strictness=SwitchController.Request.STRICT, timeout=Duration(sec=1))
+                future = self._switch.call_async(request)
+                self._switching.add(future)
+                def switched(result):
+                    self._switching.discard(future)
+                    if not result.ok:
+                        raise ValueError('STRICT 控制器切换失败')
+                    if from_hold:
+                        self._switch_policy_gains('gravity', epoch, confirm)
+                    else:
+                        confirm()
+                def late(_):
+                    self._switching.discard(future)
+                    self._request_stop()
+                def failed(err):
+                    if future.done():
+                        self._switching.discard(future)
+                    self._fail(err)
+                self._watch(future, epoch, '切换零重力控制器', switched, late=late, on_error=failed)
+            def abort_idle(err):
+                self.get_logger().warning(f'进入零重力失败（保持电机使能）: {err}')
+                self._busy, self._mode, self._reason, self._reject = False, 'stopped', '等待新目标', str(err)
+                self._publish_status()
+            if from_hold:
+                switch_controllers()
+            else:
+                self._switch_policy_gains('gravity', epoch, switch_controllers, on_error=abort_idle)
+        def ready():
+            self._watch(self._list.call_async(ListControllers.Request()), epoch, '查询控制器', prepare)
+        self._cancel_handles(epoch, ready)
+
+    def _release_hold(self, reason='已释放保持'):
+        if self._stopping:
+            return
+        self._clear_return_mode_state()
+        if self._mode == 'stopped' and not self._busy:
+            if self._can_enter_gravity():
+                self._enter_gravity('零重力模式')
+            return
+        if self._mode == 'gravity' and self._gravity_enabled is True and not self._busy:
+            return
+        self._clear_follow()
+        if self._gravity_enabled is True and self._can_enter_gravity(ignore_mode=True):
+            self._enter_gravity(reason if '零重力' in reason else '零重力模式')
+            return
+        if not self._list.service_is_ready() or not self._switch.service_is_ready():
+            self._stop(reason, broadcast=False)
+            return
+        self._epoch += 1
+        epoch = self._epoch
+        self._busy, self._mode, self._reason, self._reject = True, 'switching', reason, ''
+        self._publish_status()
+        def finish_idle():
+            self._busy, self._mode, self._reason = False, 'stopped', reason
+            self._publish_status()
+        def confirmed(response):
+            self._active = [c.name for c in response.controller
+                            if c.name in self.motion_names and c.state == 'active']
+            if self._active:
+                raise ValueError('释放保持后仍有 active 控制器')
+            self._switch_policy_gains('default', epoch, finish_idle)
+        def ready():
+            request = SwitchController.Request(
+                deactivate_controllers=self.motion_names,
+                strictness=SwitchController.Request.BEST_EFFORT, timeout=Duration(sec=1))
+            future = self._switch.call_async(request)
+            self._switching.add(future)
+            def switched(result):
+                self._switching.discard(future)
+                if not result.ok:
+                    raise ValueError('停用运动控制器失败')
+                self._watch(self._list.call_async(ListControllers.Request()), epoch, '确认释放保持', confirmed)
+            def late(_):
+                self._switching.discard(future)
+                self._request_stop()
+            def failed(err):
+                if future.done():
+                    self._switching.discard(future)
+                self._fail(err)
+            self._watch(future, epoch, '释放保持', switched, late=late, on_error=failed)
+        self._cancel_handles(epoch, ready)
+
     def _finish(self, run, success, reason, failed=False):
         run.state.active, run.state.completed = False, success
         if success:
@@ -1210,6 +1660,9 @@ class WorkbenchControl(Node):
             self._busy, self._reason = False, reason
             if failed:
                 self._stop(reason, reason)
+            elif success:
+                self._publish_status()
+                self._release_hold('动作完成，已切回零重力' if self._gravity_enabled else reason)
             else:
                 self._publish_status()
         if self._stopping:
@@ -1277,8 +1730,50 @@ class WorkbenchControl(Node):
             return
         self._stop('显式停止', broadcast=False)
 
+    def _apply_return_mode(self):
+        rm = dict(self._return_mode)
+        if not rm.get('enabled'):
+            self._set_gravity_locked_joints([])
+            if self._mode == 'return':
+                self._release_hold('已退出标准姿态回正')
+            return
+        locked_groups = rm.get('locked_groups') or []
+        locked_joints = [
+            j for g in locked_groups for j in self.mapping.group_by_name[g].joints
+        ]
+        angles = dict(rm.get('standard_angles_rad') or {})
+        def build_return_target(measured, now_ns):
+            msg = JointState(name=list(angles), position=list(angles.values()))
+            msg.header.stamp = self.get_clock().now().to_msg()
+            return self.mapping.joint_target(msg, measured, now_ns)
+        if self._mode == 'return' and not self._busy and not self._stopping:
+            try:
+                output = build_return_target(self._measured(), self.get_clock().now().nanoseconds)
+            except ValueError as error:
+                self._reject_input(error)
+                return
+            self._set_gravity_locked_joints(locked_joints)
+            epoch = self._epoch
+            def finish_hot():
+                try:
+                    self._publish_follow(output)
+                    self._reject = ''
+                    self._reason = '标准姿态回正中'
+                    self._publish_status()
+                except ValueError as error:
+                    self._fail(str(error))
+            self._switch_policy_gains('return', epoch, finish_hot, on_error=self._fail, force=True)
+            return
+        self._set_gravity_locked_joints(locked_joints)
+        self._submit('return', build_return_target)
+
     def _stop(self, reason, reject='', *, broadcast=True):
+        self.get_logger().warning(f'停止控制: reason={reason} reject={reject} broadcast={broadcast}')
         self._clear_follow()
+        self._clear_return_mode_state()
+        self._policy_mode = 'default'
+        if self._gravity_enabled is True:
+            self._turn_off_gravity_param()
         self._input_floor_ns = self.get_clock().now().nanoseconds + 50_000_000
         if not self._stopping:
             self._stop_deadline = time.monotonic() + RPC_TIMEOUT
@@ -1395,6 +1890,12 @@ class WorkbenchControl(Node):
         now = time.monotonic()
         if self._stopping and self._runs and now >= self._stop_deadline and self._mode != 'error':
             self._stop_error('停止超时：旧 JTC goal 受理或取消终态未确认')
+        ready_deferred = [item for item in getattr(self, '_deferred', ()) if now >= item[0]]
+        if ready_deferred:
+            self._deferred = [item for item in self._deferred if now < item[0]]
+            for _, epoch, callback in ready_deferred:
+                if epoch == self._epoch and not self._stopping:
+                    callback()
         for record in list(self._waits):
             if now >= record[1] and record in self._waits:
                 self._waits.remove(record)
@@ -1408,6 +1909,50 @@ class WorkbenchControl(Node):
         if self.mapping.dynamic_joint_names and now - self._last_dynamic_check >= DYNAMIC_STATUS_PERIOD:
             self._last_dynamic_check = now
             self._publish_status(only_if_changed=True)
+        if getattr(self, '_return_mode_dirty', False):
+            self._return_mode_dirty = False
+            self._apply_return_mode()
+
+    def _poll_gravity_params(self):
+        if self._params.service_is_ready() and (self._params_future is None or self._params_future.done()):
+            joint_names = list(self.mapping.joint_names)
+            param_names = ['enabled', 'effort_gain', 'locked_joints'] + [
+                f'joint_effort_gains.{j}' for j in joint_names
+            ]
+            self._params_future = self._params.call_async(GetParameters.Request(names=param_names))
+            def parameters(response):
+                prev_gravity = self._gravity_enabled
+                self._gravity_enabled = self._effort_gain = None
+                if len(response.values) >= 2:
+                    enabled, gain = response.values[0], response.values[1]
+                    if enabled.type == ParameterType.PARAMETER_BOOL:
+                        self._gravity_enabled = enabled.bool_value
+                    if gain.type == ParameterType.PARAMETER_DOUBLE and math.isfinite(gain.double_value):
+                        self._effort_gain = gain.double_value
+                if len(response.values) == 3 + len(joint_names):
+                    locked_val = response.values[2]
+                    if locked_val.type == ParameterType.PARAMETER_STRING_ARRAY:
+                        self._locked_joints = list(locked_val.string_array_value)
+                    overrides = {}
+                    for idx, jname in enumerate(joint_names):
+                        val = response.values[3 + idx]
+                        if (val.type == ParameterType.PARAMETER_DOUBLE
+                                and math.isfinite(val.double_value) and val.double_value >= 0.0):
+                            overrides[jname] = val.double_value
+                    self._joint_effort_gains = overrides
+                if prev_gravity is not True and self._gravity_enabled is True:
+                    self._reject = ''
+                self._publish_status(only_if_changed=True)
+                if not self._busy and not self._stopping:
+                    if self._mode == 'stopped' and not self._reject and self._can_enter_gravity():
+                        self._enter_gravity('零重力模式')
+                    elif self._mode in ('gravity', 'return') and self._gravity_enabled is False:
+                        self._clear_return_mode_state()
+                        self._release_hold('已关闭重力补偿')
+            self._watch(self._params_future, None, '读取重力配置', parameters,
+                        on_error=lambda _: self._unknown_parameters())
+        elif not self._params.service_is_ready():
+            self._unknown_parameters()
 
     def _poll(self):
         epoch = self._epoch
@@ -1419,41 +1964,47 @@ class WorkbenchControl(Node):
                 self._controllers_ready = set(self.motion_names).issubset(configured)
                 self._active = [c.name for c in response.controller
                                 if c.name in self.motion_names and c.state == 'active']
-                if self._mode in ('follow', 'trajectory') and set(self._active) != {
-                        self._mode + '_controller', 'gravity_controller'}:
-                    reason = ('连续跟随' if self._mode == 'follow' else '轨迹') + '控制器意外停止，请检查反馈或控制器日志'
+                if self._mode in ('follow', 'trajectory', 'return'):
+                    expected_ctrl = 'follow_controller' if self._mode in ('follow', 'return') else 'trajectory_controller'
+                    if set(self._active) != {expected_ctrl, 'gravity_controller'}:
+                        reason = ('标准姿态回正' if self._mode == 'return'
+                                  else '连续跟随' if self._mode == 'follow' else '轨迹') + '控制器意外停止，请检查反馈或控制器日志'
+                        self._stop(reason, reason)
+                        return
+                if self._mode == 'gravity' and set(self._active) != {'gravity_controller'}:
+                    reason = '零重力控制器意外停止，请检查反馈或控制器日志'
                     self._stop(reason, reason)
                     return
                 if not self._active:
                     self._mode = 'stopped'
                     self._clear_follow()
+                elif set(self._active) == {'gravity_controller'}:
+                    self._mode = 'gravity'
+                    self._clear_follow()
                 elif set(self._active) == {'follow_controller', 'gravity_controller'}:
-                    self._mode = 'follow'
+                    if self._mode == 'return' and self._return_mode.get('enabled'):
+                        self._mode = 'return'
+                    else:
+                        self._mode = 'follow'
                 elif set(self._active) == {'trajectory_controller', 'gravity_controller'}:
                     self._mode = 'trajectory'
                 else:
                     raise ValueError('检测到非互斥的 active 控制器集合')
                 self._publish_status(only_if_changed=True)
+                if not self._busy and not self._stopping:
+                    if self._mode == 'stopped' and not self._reject and self._can_enter_gravity():
+                        self._enter_gravity('零重力模式')
+                    elif self._mode in ('gravity', 'return') and self._gravity_enabled is False:
+                        self._clear_return_mode_state()
+                        self._release_hold('已关闭重力补偿')
             self._watch(self._poll_future, epoch, '读取控制器状态', observed)
-        if self._params.service_is_ready() and (self._params_future is None or self._params_future.done()):
-            self._params_future = self._params.call_async(GetParameters.Request(names=['enabled', 'effort_gain']))
-            def parameters(response):
-                self._gravity_enabled = self._effort_gain = None
-                if len(response.values) == 2:
-                    enabled, gain = response.values
-                    if enabled.type == ParameterType.PARAMETER_BOOL:
-                        self._gravity_enabled = enabled.bool_value
-                    if gain.type == ParameterType.PARAMETER_DOUBLE and math.isfinite(gain.double_value):
-                        self._effort_gain = gain.double_value
-                self._publish_status(only_if_changed=True)
-            self._watch(self._params_future, None, '读取重力配置', parameters,
-                        on_error=lambda _: self._unknown_parameters())
-        elif not self._params.service_is_ready():
-            self._unknown_parameters()
+        self._poll_gravity_params()
         self._publish_status()
 
     def _unknown_parameters(self):
         self._gravity_enabled = self._effort_gain = None
+        self._joint_effort_gains = {}
+        self._locked_joints = []
 
     def _receipt(self, state):
         self._last_trajectory_state = TrajectoryStateSnapshot(
@@ -1502,10 +2053,24 @@ class WorkbenchControl(Node):
                 limits.update(dict.fromkeys(joints, (math.nan, math.nan)))
                 limit_errors.update(dict.fromkeys(joints, str(error)))
         traj = self._last_trajectory_state
+        rm = getattr(self, '_return_mode', None)
+        return_summary = ({
+            'enabled': bool(rm.get('enabled', False)),
+            'max_error_deg': rm.get('max_error_deg', 5.0),
+            'max_return_torque_nm': rm.get('max_return_torque_nm', 2.0),
+            'kd_scale': rm.get('kd_scale', 0.0),
+            'locked_groups': list(rm.get('locked_groups', ())),
+        } if isinstance(rm, dict) else None)
         status = dict(model=self.model_name, joint_names=self.mapping.joint_names,
             mode=self._mode, reason=self._reason, reject=self._reject,
             output_topic='/motor/command', trajectory_output_topic=ACTION,
             gravity_enabled=self._gravity_enabled, effort_gain=self._effort_gain,
+            joint_effort_gains=dict(getattr(self, '_joint_effort_gains', {})),
+            locked_joints=list(getattr(self, '_locked_joints', ())),
+            return_mode=return_summary,
+            gravity_model_error=getattr(self.mapping, 'gravity_model_error', ''),
+            gravity_eligible_joints=list(getattr(self.mapping, 'gravity_eligible_joints', self.mapping.joint_names)),
+            gravity_skipped_joints=list(getattr(self.mapping, 'gravity_skipped_joints', ())),
             active_controllers=self._active, feedback_fresh=feedback_fresh,
             controllers_ready=self._controllers_ready,
             joint_trajectory_ids=True,
@@ -1550,6 +2115,8 @@ class WorkbenchControl(Node):
                                   for name in group.actuators],
                    } for group in self.mapping.model.groups],
                    'policy_defaults': self.mapping.policy_defaults,
+                   'disabled_groups': self.mapping.disabled_groups,
+                   'disabled_motor_ids': self.mapping.disabled_motor_ids,
                    'dynamic_joint_names': self.mapping.dynamic_joint_names,
                    'joint_limit_error': '；'.join(dict.fromkeys(limit_errors.values())),
                    'joint_limit_errors': limit_errors,

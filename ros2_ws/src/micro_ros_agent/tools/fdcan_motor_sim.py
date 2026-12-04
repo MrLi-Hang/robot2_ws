@@ -114,6 +114,8 @@ CERB_OBJECT_INDICES = frozenset({
     0x2538,          # 电机最大电流
     0x2539,          # Flash 保存码
     0x2540,          # CAN 通信速率
+    0x2544,          # MIT 刚度编码量程 Kp_max
+    0x2545,          # MIT 阻尼编码量程 Kd_max
     0x2546,          # MIT 力矩编码量程 T_max
     0x2541,          # 方向
     0x2650,          # 看门狗 / 限位保护开关
@@ -611,6 +613,8 @@ class MotorModel:
                 (0x2650, 0x00): 1,
                 (0x2541, 0x00): 0,
                 (0x6064, 0x00): 0,
+                (0x2544, 0x00): 2500,
+                (0x2545, 0x00): 500,
                 (0x2546, 0x00): int(CERB_MIT_TORQUE_FALLBACK),
             }
         else:
@@ -1261,7 +1265,13 @@ class CanMotorSim:
         self._stats_sync_mark = 0      # 体检差分的上一次采样基准
         self._stats_window_mark = 0
         self.tx_dropped = 0   # 发送队列满/串口错误丢帧
+        self.bridge_stale_skips = 0  # 被控对象 /joint_states 缺失或陈旧导致的反馈跳过
         self._tx_error_reported = False
+        self._tx_fail_streak = 0
+        self._tx_stall_since = None
+        self._tx_stall_sync_start = None
+        self._last_socketcan_recovery_at = None
+        self._socketcan_recoveries = 0
         self._tx_control = deque()   # SDO/应答/管理帧：优先于周期反馈
         self._tx_feedback = deque()  # 周期反馈：队列满时允许丢弃
         self._tx_active = None
@@ -1284,6 +1294,16 @@ class CanMotorSim:
                 if not float(limit).is_integer() or not 0 < limit <= 16777215:
                     raise ValueError('CERB T_max must be an integer in 1..16777215')
                 model.sdo_params[(0x2546, 0)] = int(limit)
+            if model.kind == 'cerb' and mid in self.mit_kp_limits:
+                limit = self.mit_kp_limits[mid]
+                if not float(limit).is_integer() or not 0 < limit <= 16777215:
+                    raise ValueError('CERB Kp_max must be an integer in 1..16777215')
+                model.sdo_params[(0x2544, 0)] = int(limit)
+            if model.kind == 'cerb' and mid in self.mit_kd_limits:
+                limit = self.mit_kd_limits[mid]
+                if not float(limit).is_integer() or not 0 < limit <= 16777215:
+                    raise ValueError('CERB Kd_max must be an integer in 1..16777215')
+                model.sdo_params[(0x2545, 0)] = int(limit)
         # 故意制造与固件记录不一致的场景：保护关 / 方向 CCW。
         for mid in safety_off_ids:
             if mid in self.models and self.models[mid].kind == "cerb":
@@ -1381,6 +1401,30 @@ class CanMotorSim:
         print(f"[sim] {self.can_interface} 已按标定重配——若控制板此前已在运行，"
               f"这次 down/up 会打断链路，需要复位控制板")
 
+    def _open_socketcan(self):
+        protocol = getattr(socket, "CAN_RAW", 1)
+        level = getattr(socket, "SOL_CAN_RAW", 101)
+        try:
+            self.bus_socket = socket.socket(
+                socket.PF_CAN, socket.SOCK_RAW, protocol
+            )
+            self.bus_socket.setsockopt(
+                level, CAN_RAW_FD_FRAMES, struct.pack("=I", 1)
+            )
+            self.bus_socket.bind((self.can_interface,))
+            self.bus_socket.setblocking(False)
+        except OSError as error:
+            if self.bus_socket is not None:
+                self.bus_socket.close()
+            self.bus_socket = None
+            raise RuntimeError(
+                f"cannot open CAN FD SocketCAN interface "
+                f"'{self.can_interface}': {error}; check that it exists, is UP, "
+                "and has CAN-FD bitrates configured"
+            ) from error
+        self._reader = threading.Thread(target=self._reader_loop, daemon=True)
+        self._reader.start()
+
     def configure(self):
         if self._external_transport:
             self._reader = threading.Thread(target=self._reader_loop, daemon=True)
@@ -1389,28 +1433,7 @@ class CanMotorSim:
         if self.can_interface is not None:
             if self.setup_can:
                 self._ensure_socketcan_config()
-            protocol = getattr(socket, "CAN_RAW", 1)
-            level = getattr(socket, "SOL_CAN_RAW", 101)
-            try:
-                self.bus_socket = socket.socket(
-                    socket.PF_CAN, socket.SOCK_RAW, protocol
-                )
-                self.bus_socket.setsockopt(
-                    level, CAN_RAW_FD_FRAMES, struct.pack("=I", 1)
-                )
-                self.bus_socket.bind((self.can_interface,))
-                self.bus_socket.setblocking(False)
-            except OSError as error:
-                if self.bus_socket is not None:
-                    self.bus_socket.close()
-                self.bus_socket = None
-                raise RuntimeError(
-                    f"cannot open CAN FD SocketCAN interface "
-                    f"'{self.can_interface}': {error}; check that it exists, is UP, "
-                    "and has CAN-FD bitrates configured"
-                ) from error
-            self._reader = threading.Thread(target=self._reader_loop, daemon=True)
-            self._reader.start()
+            self._open_socketcan()
             return
 
         tty.setraw(self.fd, when=termios.TCSANOW)
@@ -1498,7 +1521,14 @@ class CanMotorSim:
                     return False
                 time.sleep(0.001)
 
-    def _pump_tx(self):
+    def _note_tx_failure(self, now=None):
+        now = time.monotonic() if now is None else now
+        self._tx_fail_streak = getattr(self, "_tx_fail_streak", 0) + 1
+        if getattr(self, "_tx_stall_since", None) is None:
+            self._tx_stall_since = now
+            self._tx_stall_sync_start = getattr(self, "sync_count", 0)
+
+    def _pump_tx(self, now=None):
         """非阻塞发送 CAN 帧；控制响应优先于可丢弃的周期反馈。"""
         if self.bus_socket is not None:
             budget = TX_PUMP_BUDGET
@@ -1545,11 +1575,13 @@ class CanMotorSim:
                             else:
                                 self._tx_feedback.appendleft(item)
                         return
-                    except OSError:
+                    except OSError as error:
                         self.tx_dropped += 1
                         if not self._tx_error_reported:
+                            label = getattr(self.bus_socket, 'label', None) or self.can_interface
                             print(
-                                f"[sim] SocketCAN send on {self.can_interface} failed; "
+                                f"[sim] SocketCAN send on {label} failed "
+                                f"(errno={error.errno}: {error}); "
                                 "check interface state and CAN-FD configuration",
                                 file=sys.stderr,
                             )
@@ -1586,12 +1618,16 @@ class CanMotorSim:
                         self.bus_socket.send, item["line"],
                         monotonic_ns=self.clock.monotonic_ns)
                 except BlockingIOError:
+                    self._note_tx_failure(now)
                     return
-                except OSError:
+                except OSError as error:
                     self.tx_dropped += 1
+                    self._note_tx_failure(now)
                     if not self._tx_error_reported:
+                        label = getattr(self.bus_socket, 'label', None) or self.can_interface
                         print(
-                            f"[sim] SocketCAN send on {self.can_interface} failed; "
+                            f"[sim] SocketCAN send on {label} failed "
+                            f"(errno={error.errno}: {error}); "
                             "check interface state and CAN-FD configuration",
                             file=sys.stderr,
                         )
@@ -1637,6 +1673,9 @@ class CanMotorSim:
             self._tx_active = None
 
     def _record_tx(self, item) -> None:
+        self._tx_fail_streak = 0
+        self._tx_stall_since = None
+        self._tx_stall_sync_start = None
         sent = self.clock.stamp()
         model = item["model"]
         if model:
@@ -1719,8 +1758,8 @@ class CanMotorSim:
             self.models[node].sdo_params[(0x2546, 0)],
             getattr(self, "mit_position_limits", {}).get(node, 3.14),
             getattr(self, "mit_velocity_limits", {}).get(node, 3.14),
-            getattr(self, "mit_kp_limits", {}).get(node, 2500.0),
-            getattr(self, "mit_kd_limits", {}).get(node, 500.0))
+            self.models[node].sdo_params[(0x2544, 0)],
+            self.models[node].sdo_params[(0x2545, 0)])
 
     def _model_for_downlink(self, can_id: int):
         # CERB MIT 0x110|id(1..15)；VAXOR 命令 0x501+4n / 控制 0x502+4n
@@ -1764,10 +1803,18 @@ class CanMotorSim:
         sub = data[3]
         key = (index, sub)
         if command == 0x23:
-            # 4 字节快速写：存储并回写成功 ack（0x60），无此对象则 abort。
+            # 4 字节快速写：0x2539:00 为 Flash 保存码，其余对象存起来并回写成功 ack（0x60）。
+            if key == (0x2539, 0x00):
+                self.send(0x580 + node,
+                          bytes([0x60, data[1], data[2], data[3], 0, 0, 0, 0]),
+                          True, self.use_brs, m, "sdo_write_ack")
+                return
             if key in m.sdo_params:
-                m.sdo_params[key] = int.from_bytes(data[4:8], "little",
-                                                   signed=True)
+                val = int.from_bytes(data[4:8], "little", signed=True)
+                if key in ((0x2544, 0), (0x2545, 0), (0x2546, 0)) and not (1 <= val <= 16777215):
+                    self.send_sdo_abort(node, data, index, m)
+                    return
+                m.sdo_params[key] = val
                 self.send(0x580 + node,
                           bytes([0x60, data[1], data[2], data[3], 0, 0, 0, 0]),
                           True, self.use_brs, m, "sdo_write_ack")
@@ -1893,6 +1940,7 @@ class CanMotorSim:
             self.log_rx(can_id, data, "vaxor_mit", received)
             # 没有完整被控对象反馈时不伪造上电零位。
             if self.bridge is not None and not self.bridge.feedback_available(m.id):
+                self.bridge_stale_skips += 1
                 return
             # 手册：MIT 命令逐帧应答。
             self.send(0x701 + 4 * m.id, m.vaxor_reply_frame(), True,
@@ -1928,6 +1976,7 @@ class CanMotorSim:
         if not m.linked:
             return
         if self.bridge is not None and not self.bridge.feedback_available(mid):
+            self.bridge_stale_skips += 1
             return
         # --no-brs：FD 帧数据段也走仲裁 1M，用于隔离 BRS 数据相位问题。
         if m.kind == "cerb":
@@ -1953,21 +2002,22 @@ class CanMotorSim:
 
     def _reader_loop(self):
         """独立读取线程：尽快读取物理总线，并把帧交给主循环处理。"""
-        if self.bus_socket is not None:
+        sock = self.bus_socket
+        if sock is not None:
             while not self.stop:
-                if getattr(self.bus_socket, 'polling', False) is not True:
+                if getattr(sock, 'polling', False) is not True:
                     try:
-                        readable, _, _ = select.select([self.bus_socket], [], [], 0.05)
+                        readable, _, _ = select.select([sock], [], [], 0.05)
                     except (OSError, ValueError):
                         return
                     if not readable:
                         continue
                 try:
                     frame = self.timing_metrics['transport_receive_ms'].measure(
-                        self.bus_socket.recv, CANFD_MTU,
+                        sock.recv, CANFD_MTU,
                         monotonic_ns=self.clock.monotonic_ns)
                 except BlockingIOError:
-                    if getattr(self.bus_socket, 'polling', False) is True:
+                    if getattr(sock, 'polling', False) is True:
                         time.sleep(0.002)
                     continue
                 except OSError:
@@ -2227,6 +2277,73 @@ class CanMotorSim:
         self.sync_seen = False      # 重新走门控，等板子的下一个 SYNC
         print("[sim] 通道已重开，等待 SYNC 恢复")
 
+    def _maybe_recover_socketcan_tx(self, now: float) -> bool:
+        """持续收到 SYNC 但发送零进展时，限频重置故障 SocketCAN 接口并重开 socket。"""
+        if (self.can_interface is None
+                or getattr(self, "_external_transport", False)
+                or not getattr(self, "setup_can", False)):
+            return False
+        if not self.sync_seen or self.last_sync_at is None or now - self.last_sync_at > 0.5:
+            return False
+        stall_since = getattr(self, "_tx_stall_since", None)
+        sync_start = getattr(self, "_tx_stall_sync_start", None)
+        if stall_since is None or sync_start is None:
+            return False
+        if now - stall_since < 2.0:
+            return False
+        if getattr(self, "_tx_fail_streak", 0) < 10:
+            return False
+        if self.sync_count - sync_start < 10:
+            return False
+        last_recovery = getattr(self, "_last_socketcan_recovery_at", None)
+        if last_recovery is not None and now - last_recovery < 10.0:
+            return False
+
+        self._last_socketcan_recovery_at = now
+        self._socketcan_recoveries = getattr(self, "_socketcan_recoveries", 0) + 1
+        self.stall_recoveries += 1
+        print(
+            f"[sim] ⚠ SocketCAN {self.can_interface} 持续收到 SYNC 但发送无进展"
+            f"（连续失败 {self._tx_fail_streak} 次，{now - stall_since:.1f}s），"
+            f"重置接口恢复（第 {self._socketcan_recoveries} 次）…",
+            file=sys.stderr,
+        )
+        old_sock = self.bus_socket
+        self.bus_socket = None
+        if old_sock is not None:
+            old_sock.close()
+        old_reader = self._reader
+        self._reader = None
+        if old_reader is not None:
+            old_reader.join(timeout=0.5)
+
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "can_up.sh")
+        if os.path.isfile(script):
+            try:
+                fix = subprocess.run(
+                    [script, self.can_interface],
+                    capture_output=True, text=True, timeout=5.0,
+                )
+            except (OSError, subprocess.TimeoutExpired) as error:
+                print(f"[sim] ✗ 重置 {self.can_interface} 失败：{error}", file=sys.stderr)
+            else:
+                if fix.returncode != 0:
+                    detail = (fix.stderr or fix.stdout).strip()
+                    print(f"[sim] ✗ 重置 {self.can_interface} 失败：{detail}", file=sys.stderr)
+
+        self._tx_control.clear()
+        self._tx_feedback.clear()
+        self._tx_active = None
+        self.next_send.clear()
+        self._tx_error_reported = False
+        self._tx_fail_streak = 0
+        self._tx_stall_since = None
+        self._tx_stall_sync_start = None
+        self.sync_seen = False
+        self._open_socketcan()
+        print(f"[sim] SocketCAN {self.can_interface} 已重开，等待新 SYNC")
+        return True
+
     # ---- 运行期控制 socket ---------------------------------------------
 
     def _setup_control_socket(self):
@@ -2367,12 +2484,14 @@ class CanMotorSim:
         if (self.bus_socket is not None and self._reader is not None
                 and not self._reader.is_alive() and not self.stop):
             raise RuntimeError(f'CAN reader stopped on bus {getattr(self, "bus_index", 0)}')
-        self._pump_tx()
+        self._pump_tx(now)
         # 总线由 _reader_loop 独占读取；这里只消费队列。
         self._drain_rx()
         self.timing_metrics['control_service_ms'].measure(
             self._service_control_socket, monotonic_ns=self.clock.monotonic_ns)
-        self._pump_tx()
+        self._pump_tx(now)
+        if self._maybe_recover_socketcan_tx(now):
+            return
         # ── 健康巡检：只跑 SLCAN、且没有半条 TX 行在飞时（避免把帧行截断）──
         if self.bus_socket is None and self._tx_active is None:
             # ⚠ 2026-10-12 起**停用**周期性 E 轮询：E 是非标准命令，现场
@@ -2442,16 +2561,18 @@ class CanMotorSim:
         if now - self.last_stats_at >= 5.0:
             sync_hz = (self.sync_count - self._stats_sync_mark) / (now - self.last_stats_at)
             win_hz = (self.window_count - self._stats_window_mark) / (now - self.last_stats_at)
+            stale_part = (f" bridge_stale={self.bridge_stale_skips}"
+                          if self.bridge_stale_skips else "")
             print(f"[sim] 体检 SYNC={sync_hz:.1f}Hz 窗口={win_hz:.2f}/s "
                   f"(SYNC驱动 {self.sync_window_count}/{self.window_count}) "
                   f"错峰跨度={(len(self.models) - 1) * self.stagger * 1000:.1f}ms "
-                  f"tx_dropped={self.tx_dropped} "
+                  f"tx_dropped={self.tx_dropped}{stale_part} "
                   f"queue=ctrl{len(self._tx_control)}/fb{len(self._tx_feedback)} "
                   f"SYNC最大间隔={self.max_sync_gap * 1000:.0f}ms")
             self.last_stats_at = now
             self._stats_sync_mark = self.sync_count
             self._stats_window_mark = self.window_count
-        self._pump_tx()
+        self._pump_tx(now)
 
     def run(self):
         try:

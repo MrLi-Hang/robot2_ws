@@ -17,6 +17,7 @@ extern "C" {
 #define CONTROL_POLICY_MAILBOX_BUFFER_COUNT 2U
 #include "firmware_config.h"
 #define CONTROL_POLICY_MAILBOX_MAX_TARGETS FIRMWARE_MAX_MOTORS
+#define CONTROL_POLICY_SPRING_TORQUE_KEEP (-1.0F)
 
 // 策略元素。三项一起送：内核一次落地，不存在「已使能但 Kd 还是旧的」中间态。
 typedef struct {
@@ -27,6 +28,8 @@ typedef struct {
   // 保护确知为关时的显式武装确认（每次都要），见 motor_control_fault_code_t
   // 的 UNPROTECTED_UNCONFIRMED。
   bool confirm_unprotected;
+  // 独立弹簧力矩上限（N·m）：>0 启用，0 关闭，-1 保持原值。
+  float max_spring_torque_nm;
 } control_policy_target_t;
 
 typedef struct {

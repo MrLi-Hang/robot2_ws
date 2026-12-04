@@ -34,6 +34,7 @@ import SimWorkbench from "./components/SimWorkbench.vue";
 import ResizeHandle from "./components/ResizeHandle.vue";
 import MotionWorkbench from "./components/MotionWorkbench.vue";
 import GravityControl from "./components/GravityControl.vue";
+import CompliancePanel from "./components/CompliancePanel.vue";
 import { useLeaseStore } from "./stores/lease";
 import {
   runtime,
@@ -57,7 +58,7 @@ watch(screen, (value) => {
   mobilePane.value = value === "teach" ? "objects" : "stage";
 });
 const observation = ref("curve");
-const runInspectorTab = ref<'joints' | 'actions' | 'motors'>('joints');
+const runInspectorTab = ref<'joints' | 'actions' | 'motors' | 'compliance'>('joints');
 const mobilePane = ref('stage');
 const connectionSettings = ref(false);
 const mobilePanes = [
@@ -176,6 +177,8 @@ function activeChannels(): string[] {
     ch.push("telemetry:joints", "telemetry:sim_position");
   } else if (screen.value === "teach") {
     ch.push("telemetry:motor_motion", "telemetry:events");
+  } else if (screen.value === "motion") {
+    ch.push("telemetry:joints", "telemetry:sim_position", "telemetry:motor_motion");
   }
   return ch;
 }
@@ -460,18 +463,23 @@ onBeforeUnmount(() => {
             <button type="button" role="tab" :aria-selected="runInspectorTab === 'motors'" :class="{ active: runInspectorTab === 'motors' }" @click="runInspectorTab = 'motors'">
               电机 <small class="tab-count">{{ snapshot.online }}</small>
             </button>
+            <button type="button" role="tab" :aria-selected="runInspectorTab === 'compliance'" :class="{ active: runInspectorTab === 'compliance' }" @click="runInspectorTab = 'compliance'">
+              柔顺
+            </button>
           </div>
           <div class="inspector-body">
             <div v-show="runInspectorTab === 'joints'" id="run-joints" class="joint-list-panel">
               <JointListPanel :active="screen === 'run' && runInspectorTab === 'joints'" />
             </div>
             <ActionLibraryPanel
-              v-show="runInspectorTab === 'actions'"
-              :active="screen === 'run'"
+              :active="screen === 'run' && runInspectorTab === 'actions'"
               class="action-panel-host"
             />
             <div v-show="runInspectorTab === 'motors'" class="motor-inspector-panel">
               <ReadoutPanel :active="screen === 'run'" />
+            </div>
+            <div v-show="runInspectorTab === 'compliance'" class="compliance-inspector-panel">
+              <CompliancePanel :active="screen === 'run' && runInspectorTab === 'compliance'" />
             </div>
           </div>
         </aside>

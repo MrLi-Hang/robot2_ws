@@ -46,9 +46,8 @@ onBeforeUnmount(() => {
       <details class="card" data-fold="joints" open>
         <summary title="关节表来自模型 URDF；数值与年龄来自 /joint_states，TF 由 robot_state_publisher 发布">
           关节 <span class="spacer" />
-          <label class="joint-control-toggle" title="使能当前模型的在线电机，允许部分传动组；状态以 MCU 回执为准">
-            <input id="jointControlEnabled" type="checkbox" />使能控制</label>
-          <button id="jointControlDisable" type="button" hidden>失能电机</button>
+          <label class="joint-control-toggle" title="仅解锁关节滑块发送目标，不影响电机上电；关闭时自动释放滑块跟随保持">
+            <input id="jointSliderUnlock" type="checkbox" />解锁滑块</label>
           <button id="btnJointUnit" type="button" class="tiny-btn secondary" aria-label="切换角度单位">rad</button>
           <span id="sumJoints" class="sum">--</span>
         </summary>

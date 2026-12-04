@@ -301,3 +301,26 @@ fw_host_test(test_storage_boot_loader
   SOURCES test_storage_boot_loader.cpp ../../src/storage/storage_boot.cpp
   OBLIBS fw_storage_projection fw_param_store
   INCLUDES ../../lib/board/include ../../include)
+
+# 直接编译锁定缓存中的 Micro-XRCE-DDS-Client output_reliable_stream.c 复现并守护 1ms 轮询心跳修复。
+set(_pio_microros "${CMAKE_CURRENT_SOURCE_DIR}/../../.pio/libdeps/stm32h723vgt6/micro_ros_platformio")
+set(_uxr_root "${_pio_microros}/build/mcu/src/Micro-XRCE-DDS-Client")
+set(_ucdr_root "${_pio_microros}/build/mcu/src/micro-CDR")
+if(EXISTS "${_uxr_root}/src/c/core/session/stream/output_reliable_stream.c")
+  fw_host_test(test_uxr_heartbeat
+    SOURCES
+      test_uxr_heartbeat.c
+      ${_uxr_root}/src/c/core/session/stream/output_reliable_stream.c
+      ${_uxr_root}/src/c/core/session/stream/seq_num.c
+      ${_uxr_root}/src/c/core/session/submessage.c
+      ${_uxr_root}/src/c/core/serialization/xrce_subheader.c
+      ${_ucdr_root}/src/c/common.c
+      ${_ucdr_root}/src/c/types/basic.c
+      ${_ucdr_root}/src/c/types/array.c
+    INCLUDES
+      ${_pio_microros}/libmicroros/include
+      ${_uxr_root}/include
+      ${_uxr_root}/src/c
+      ${_ucdr_root}/include)
+endif()
+

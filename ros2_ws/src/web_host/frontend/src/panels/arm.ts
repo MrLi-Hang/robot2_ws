@@ -301,8 +301,9 @@ export function setSelected(name: string | null) {
 export function resize() {
   if (!renderer || !camera) { return; }
   const c = renderer.domElement;
-  const w = c.clientWidth || 1;
-  const h = c.clientHeight || 1;
+  const w = c.clientWidth;
+  const h = c.clientHeight;
+  if (!w || !h) return;
   const size = renderer.getSize(new THREE.Vector2());
   if (size.x === w && size.y === h) return;
   renderer.setSize(w, h, false);

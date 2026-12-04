@@ -446,8 +446,15 @@ bool MotorSimNode::handle_sdo_request(const std::string &bus,
   core::SdoFrame request{};
   std::copy_n(frame.data.begin(), request.size(), request.begin());
   core::SdoFrame response{};
-  if (!sdo_server_.handle(node_id, request, response)) {
+  core::SdoWriteEvent written{};
+  if (!sdo_server_.handle(node_id, request, response, &written)) {
     return true;  // 是 SDO 命名空间但不是本从站管的：吞掉，不喂 MIT 路由
+  }
+  if (written.subindex == 0U &&
+      (written.index == 0x2544U || written.index == 0x2545U ||
+       written.index == 0x2546U)) {
+    router_->update_cerb_mit_scale(node_id, written.index,
+                                   static_cast<double>(written.value));
   }
   protocol::CanFrame reply;
   reply.id = kSdoResponseBase + node_id;

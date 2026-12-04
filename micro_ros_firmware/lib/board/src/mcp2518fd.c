@@ -17,12 +17,13 @@ _Static_assert((TX_SLOTS + RX_SLOTS) * OBJECT_BYTES <= RAM_SIZE, "FIFO 超出消
 _Static_assert(OBJECT_BYTES + 5 <= CAN4_SPI_MAX_BYTES, "SPI 缓冲须容纳完整 READ_CRC");
 
 // 调试器可以在 CPU 运行时读取 DTCM，观察到哪一步以及实际收发计数。
-enum { INIT_SPI = 1, INIT_RESET, INIT_TIMING, INIT_LOOPBACK, INIT_NORMAL, ONLINE, IO_FAULT };
+enum { INIT_SPI = 1, INIT_RESET, INIT_TIMING, INIT_LOOPBACK, INIT_NORMAL, ONLINE, IO_FAULT, NO_EXT_POWER };
 static volatile struct can4_diagnostics {
   uint32_t stage, device_id, crc_errors, spi_errors, last_error_address;
   uint32_t rx_overflows, rx_frames, tx_submitted, last_rx_id;
   uint32_t crc_expected, crc_received;
   uint32_t reinit_attempts, reinit_successes, power_cycles, tx_stalls, mode_faults;
+  uint32_t ext_power_mv;
 } g_can4_diag __attribute__((section(".dtcm_noinit")));
 
 enum {
@@ -31,6 +32,7 @@ enum {
   POWER_OFF_MS = 60U,
   POWER_ON_MS = 30U,
   HEALTH_CHECK_MS = 500U,
+  EXT_POWER_POLL_MS = 200U,
   TX_STALL_MS = 500U,
   TX_STALL_MIN_REJECTS = 8U,
   RESET_SETTLE_MS = 4U
@@ -53,10 +55,13 @@ enum reinit_state {
 static enum reinit_state g_reinit_state;
 static bool g_backoff_armed;
 static bool g_tx_stall_active;
+static bool g_ext_power_on;
+static bool g_ext_power_sampled;
 static uint32_t g_fail_streak;
 static uint32_t g_tx_full_streak;
 static uint32_t g_tx_stall_since_ms;
 static uint32_t g_last_health_ms;
+static uint32_t g_ext_power_last_ms;
 static uint32_t g_last_attempt_ms;
 static uint32_t g_step_start_ms;
 static unsigned g_poll_count;
@@ -250,13 +255,52 @@ static void reset_runtime_recovery(void) {
   g_reinit_state = R_IDLE;
   g_backoff_armed = false;
   g_tx_stall_active = false;
+  g_ext_power_on = false;
+  g_ext_power_sampled = false;
   g_fail_streak = 0U;
   g_tx_full_streak = 0U;
   g_tx_stall_since_ms = 0U;
   g_last_health_ms = 0U;
+  g_ext_power_last_ms = 0U;
   g_last_attempt_ms = 0U;
   g_step_start_ms = 0U;
   g_poll_count = 0U;
+}
+
+static bool update_ext_power(uint32_t now_ms, bool force) {
+  if (!force && g_ext_power_sampled &&
+      (uint32_t)(now_ms - g_ext_power_last_ms) < EXT_POWER_POLL_MS) {
+    return g_ext_power_on;
+  }
+  g_ext_power_sampled = true;
+  g_ext_power_last_ms = now_ms;
+  const uint32_t mv = can4_ext_power_mv();
+  g_can4_diag.ext_power_mv = mv;
+  if (g_ext_power_on) {
+    if (mv < CAN4_EXT_POWER_OFF_MV) {
+      g_ext_power_on = false;
+      can4_spi_power_set(false);
+      g_can4_diag.stage = NO_EXT_POWER;
+      g_reinit_state = R_IDLE;
+      g_backoff_armed = false;
+      g_fail_streak = 0U;
+      g_tx_full_streak = 0U;
+      g_tx_stall_active = false;
+      return false;
+    }
+    return true;
+  }
+  if (mv >= CAN4_EXT_POWER_ON_MV) {
+    g_ext_power_on = true;
+    can4_spi_power_set(true);
+    g_can4_diag.stage = INIT_SPI;
+    g_fail_streak = 0U;
+    g_backoff_armed = true;
+    g_step_start_ms = now_ms;
+    g_reinit_state = R_POWER_ON;
+    return true;
+  }
+  return false;
 }
 
 static bool probe_reset_and_configure(void) {
@@ -324,6 +368,7 @@ static void step_reinit(uint32_t now_ms) {
 
   case R_POWER_OFF:
     if ((uint32_t)(now_ms - g_step_start_ms) < POWER_OFF_MS) return;
+    if (!update_ext_power(now_ms, true)) return;
     can4_spi_power_set(true);
     g_step_start_ms = now_ms;
     g_reinit_state = R_POWER_ON;
@@ -504,6 +549,16 @@ static void check_online_health(uint32_t now_ms) {
 bool mcp2518fd_init(void) {
   g_can4_diag = (struct can4_diagnostics){.stage = INIT_SPI};
   reset_runtime_recovery();
+  const uint32_t mv = can4_ext_power_mv();
+  g_can4_diag.ext_power_mv = mv;
+  if (mv < CAN4_EXT_POWER_ON_MV) {
+    g_can4_diag.stage = NO_EXT_POWER;
+    can4_spi_power_set(false);
+    return false;
+  }
+  g_ext_power_on = true;
+  can4_spi_power_set(true);
+  can4_init_delay_ms(POWER_ON_MS);
   if (!can4_spi_init()) return false;
   g_can4_diag.stage = INIT_RESET;
   if (!reset_controller()) return false;
@@ -535,6 +590,7 @@ bool mcp2518fd_transmit(const can_tx_frame_t *frame, uint8_t dlc) {
 }
 
 void mcp2518fd_drain(can_rx_ring_t *ring, uint32_t now_ms) {
+  if (!update_ext_power(now_ms, false)) return;
   if (!mcp2518fd_ready()) {
     step_reinit(now_ms);
     return;

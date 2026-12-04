@@ -24,7 +24,7 @@
 static constexpr size_t kMotorCapacity = FIRMWARE_MAX_MOTORS;
 static constexpr uint16_t kMotorIdNone = UINT16_MAX;
 static constexpr uint16_t kInvalid = 10U, kSubmitFailed = 11U, kUnknownMotor = 12U, kTimeout = 21U;
-static constexpr uint8_t kDeviceSaveMask = MOTOR_PROTOCOL_PARAM_SAVE_SLOTS_MASK;
+static constexpr uint16_t kDeviceSaveMask = MOTOR_PROTOCOL_PARAM_SAVE_SLOTS_MASK;
 
 static rcl_service_t g_policy_srv, g_config_srv, g_info_srv;
 static bool g_policy_up = false, g_config_up = false, g_info_up = false;
@@ -154,7 +154,10 @@ static void submit_policy_cb(const void *req_in, void *res_out) {
   for (size_t i = 0U; i < req.targets.size; ++i) {
     const auto &p = req.targets.data[i];
     if (p.motor_id == 0U || p.motor_id > 64U ||
-        !isfinite(p.kp) || !isfinite(p.kd) || p.kp < 0.0f || p.kd < 0.0f) {
+        !isfinite(p.kp) || !isfinite(p.kd) || p.kp < 0.0f || p.kd < 0.0f ||
+        !isfinite(p.max_spring_torque_nm) ||
+        (p.max_spring_torque_nm < 0.0f &&
+         p.max_spring_torque_nm != CONTROL_POLICY_SPRING_TORQUE_KEEP)) {
       set_str(res.reason, g_policy_reason, sizeof(g_policy_reason), "invalid policy target");
       return;
     }
@@ -195,7 +198,8 @@ static void submit_policy_cb(const void *req_in, void *res_out) {
   policy.target_count = req.targets.size;
   for (size_t i = 0U; i < req.targets.size; ++i) {
     const auto &p = req.targets.data[i];
-    policy.targets[i] = {p.motor_id, p.enabled, p.kp, p.kd, p.confirm_unprotected};
+    policy.targets[i] = {
+        p.motor_id, p.enabled, p.kp, p.kd, p.confirm_unprotected, p.max_spring_torque_nm};
   }
   if (!motor_rt_submit_policy(&policy)) {
     set_str(res.reason, g_policy_reason, sizeof(g_policy_reason), "mailbox rejected policy");
@@ -249,9 +253,19 @@ static bool build_param_item(const can_bridge_msgs__msg__ParamSetTarget &t,
     item.value.direction_raw = static_cast<uint32_t>(t.value);
     return true;
   case can_bridge_msgs__msg__ParamSetTarget__FIELD_T_MAX:
-    if (t.value <= 0.0f) return false;
+    if (t.value < 1.0f || t.value > 16777215.0f || floorf(t.value) != t.value) return false;
     item.kind = CONTROL_MAILBOX_CONFIG_SET_T_MAX;
     item.value.t_max_raw = static_cast<uint32_t>(lroundf(t.value));
+    return true;
+  case can_bridge_msgs__msg__ParamSetTarget__FIELD_KP_MAX:
+    if (t.value < 1.0f || t.value > 16777215.0f || floorf(t.value) != t.value) return false;
+    item.kind = CONTROL_MAILBOX_CONFIG_SET_KP_MAX;
+    item.value.kp_max_raw = static_cast<uint32_t>(lroundf(t.value));
+    return true;
+  case can_bridge_msgs__msg__ParamSetTarget__FIELD_KD_MAX:
+    if (t.value < 1.0f || t.value > 16777215.0f || floorf(t.value) != t.value) return false;
+    item.kind = CONTROL_MAILBOX_CONFIG_SET_KD_MAX;
+    item.value.kd_max_raw = static_cast<uint32_t>(lroundf(t.value));
     return true;
   case can_bridge_msgs__msg__ParamSetTarget__FIELD_NODE_ID:
     if (t.value < 1.0f || t.value > 64.0f) return false;
@@ -420,8 +434,8 @@ static void encode_parameters(can_bridge_msgs__msg__DeviceParamEntry &out,
   out.dev_init_state = v.dev_init;
   out.record_dirty = v.record_dirty_slots != 0U;
   out.mismatch_mask = v.dev_mismatch_mask;
-  float rec[8], dev[8];
-  for (size_t i = 0U; i < 8U; ++i) {
+  float rec[MOTOR_PROTOCOL_PARAM_SLOT_COUNT], dev[MOTOR_PROTOCOL_PARAM_SLOT_COUNT];
+  for (size_t i = 0U; i < MOTOR_PROTOCOL_PARAM_SLOT_COUNT; ++i) {
     rec[i] = (v.record_raw_present & (1U << i)) ? v.record_si[i] : NAN;
     dev[i] = (v.dev_raw_present & (1U << i)) ? v.dev_si[i] : NAN;
   }
@@ -433,6 +447,8 @@ static void encode_parameters(can_bridge_msgs__msg__DeviceParamEntry &out,
   out.dev_torque_limit = dev[3]; out.dev_safety = dev[4]; out.dev_direction = dev[5];
   out.rec_t_max = rec[6]; out.dev_t_max = dev[6];
   out.rec_node_id = rec[7]; out.dev_node_id = dev[7];
+  out.rec_kp_max = rec[8]; out.dev_kp_max = dev[8];
+  out.rec_kd_max = rec[9]; out.dev_kd_max = dev[9];
 }
 
 static void get_device_info_cb(const void *req_in, void *res_out) {

@@ -79,16 +79,26 @@ sim.handle_sdo(1, bytes([0x70, 0, 0, 0, 0, 0, 0, 0]))  # 切换位 1，取续段
 # 末段 head = t(1)<<4 | 未用字节(4)<<1 | c(1) = 0x19，数据 "_V2" + 4 字节填充
 assert sim.sent[-1][1] == bytes([0x19]) + b"_V2" + b"\x00" * 4
 
-# 固件使能前必须读到有效 T_max；节点 ID 来自当前模拟节点。
-for index, value in ((0x2546, 300), (0x2530, 1)):
+# 固件使能前必须读到有效 T_max；节点 ID 来自当前模拟节点；Kp_max/Kd_max 默认 2500/500。
+for index, value in ((0x2546, 300), (0x2530, 1), (0x2544, 2500), (0x2545, 500)):
     sim.handle_sdo(1, bytes([0x40, index & 255, index >> 8, 0, 0, 0, 0, 0]))
     assert sim.sent[-1][1] == bytes([0x43, index & 255, index >> 8, 0]) + value.to_bytes(4, 'little')
+sim.handle_sdo(1, bytes([0x23, 0x44, 0x25, 0, 0xE8, 0x03, 0, 0]))
+sim.handle_sdo(1, bytes([0x40, 0x44, 0x25, 0, 0, 0, 0, 0]))
+assert sim.sent[-1][1] == bytes([0x43, 0x44, 0x25, 0, 0xE8, 0x03, 0, 0])
+sim.handle_sdo(1, bytes([0x23, 0x45, 0x25, 0, 0xC8, 0x00, 0, 0]))
+sim.handle_sdo(1, bytes([0x40, 0x45, 0x25, 0, 0, 0, 0, 0]))
+assert sim.sent[-1][1] == bytes([0x43, 0x45, 0x25, 0, 0xC8, 0x00, 0, 0])
+sim.models[1].sdo_params[(0x2544, 0)] = 2500
+sim.models[1].sdo_params[(0x2545, 0)] = 500
 sim.handle_sdo(1, bytes([0x23, 0x46, 0x25, 0, 100, 0, 0, 0]))
 sim.handle_sdo(1, bytes([0x40, 0x46, 0x25, 0, 0, 0, 0, 0]))
 assert sim.sent[-1][1] == bytes([0x43, 0x46, 0x25, 0, 100, 0, 0, 0])
 sim.handle_sdo(1, bytes([0x40, 0x46, 0x25, 1, 0, 0, 0, 0]))
 assert sim.sent[-1][1][-4:] == bytes.fromhex('11 00 09 06')
 sim.models[1].sdo_params[(0x2546, 0)] = 300
+sim.handle_sdo(1, bytes([0x23, 0x39, 0x25, 0x00, 1, 0, 0, 0]))
+assert sim.sent[-1][1] == bytes([0x60, 0x39, 0x25, 0x00, 0, 0, 0, 0])
 
 # 非 0x1008 的对象请求 → SDO abort（固件据此判读失败，不拿别的对象绑型号）。
 sim.handle_sdo(1, bytes([0x40, 0x00, 0x10, 0x00, 0, 0, 0, 0]))
@@ -209,6 +219,8 @@ _scale.mit_position_limits = {1: 6.28}
 _scale.mit_velocity_limits = {1: 6.28}
 _scale.mit_kp_limits = {1: 5000.0}
 _scale.mit_kd_limits = {1: 1000.0}
+_scale.models[1].sdo_params[(0x2544, 0)] = 5000
+_scale.models[1].sdo_params[(0x2545, 0)] = 1000
 _scale.handle_downlink(0x111, _guide_frame, True)
 assert abs(_scale.models[1].last_cmd["pos_rad"] - 2.0) < 0.0002
 assert abs(_scale.models[1].last_cmd["kp"] - 49 / 4095 * 5000) < 1e-12
@@ -716,5 +728,114 @@ for _identity in (b"R48LITE_V2", b"R58LITE_V2", b"AB"):   # 含不足一段的�
     assert _status == "upload", (_status, _identity)
     assert _size == len(_identity)
     assert _body == _identity, (_body, _identity)
+
+# SocketCAN 发送 OSError 须记录接口名与 errno；且仅在持续收到 SYNC、连续发送失败、
+# 零发送进展时限频重置故障接口，不在等待对端（无 SYNC）时误触发。
+import errno as _errno
+import io as _io
+
+
+class _FailingCanSocket:
+    def __init__(self, err: OSError | None):
+        self.err = err
+        self.closed = False
+        self.sent = []
+
+    def send(self, payload: bytes) -> int:
+        if self.err is not None:
+            raise self.err
+        self.sent.append(payload)
+        return len(payload)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _make_socketcan_sim(sock: _FailingCanSocket):
+    s = MODULE.CanMotorSim(
+        tty=None, cerb_ids=[1], vaxor_ids=[], period_ms=20, log_path=None,
+        can_interface="can0", setup_can=True,
+    )
+    s.bus_socket = sock
+    s.last_stats_at = 100.0
+    s._gate_start = 100.0
+    s._last_step = 100.0
+    s._last_bridge = 0.0
+    s._warned = False
+    return s
+
+
+# 1) 无对端等待（无 SYNC）：即使连续 TX 失败也不触发接口重置
+_sock_wait = _FailingCanSocket(OSError(_errno.ENOBUFS, "No buffer space available"))
+_sim_wait = _make_socketcan_sim(_sock_wait)
+_err_buf = _io.StringIO()
+with mock.patch.object(sys, "stderr", _err_buf), \
+     mock.patch.object(MODULE.subprocess, "run") as _run_mock:
+    for _i in range(15):
+        _sim_wait.send(0x181, b"\x00" * 8, True, True, _sim_wait.models[1], "cerb_fb")
+        _sim_wait.tick(100.0 + _i * 0.25)
+    assert _run_mock.call_count == 0, "无 SYNC 等待对端时不得重置 SocketCAN"
+assert "can0" in _err_buf.getvalue()
+assert f"errno={_errno.ENOBUFS}" in _err_buf.getvalue()
+
+# 2) 持续收到 SYNC + 连续 TX 失败零进展 >= 2s：触发单路重置并重开 socket，且受 10s 限频保护
+_sock_stuck = _FailingCanSocket(OSError(_errno.ENOBUFS, "No buffer space available"))
+_sock_reopened = _FailingCanSocket(None)
+_sim_stuck = _make_socketcan_sim(_sock_stuck)
+_sim_stuck.sync_seen = True
+_sim_stuck.sync_count = 1
+_sim_stuck.last_sync_at = 200.0
+_reopen_calls = []
+
+
+def _fake_open():
+    _reopen_calls.append("open")
+    _sim_stuck.bus_socket = _sock_reopened
+
+
+_sim_stuck._open_socketcan = _fake_open
+with mock.patch.object(MODULE.subprocess, "run",
+                       return_value=subprocess.CompletedProcess([], 0, "", "")) as _fix_mock:
+    for _i in range(15):
+        _t = 200.0 + _i * 0.2
+        _sim_stuck.sync_count += 2
+        _sim_stuck.last_sync_at = _t
+        _sim_stuck.send(0x181, b"\x00" * 8, True, True, _sim_stuck.models[1], "cerb_fb")
+        _sim_stuck.tick(_t)
+        if _sim_stuck._socketcan_recoveries == 1:
+            break
+    assert _sim_stuck._socketcan_recoveries == 1
+    assert _sock_stuck.closed is True
+    assert _reopen_calls == ["open"]
+    assert _sim_stuck.bus_socket is _sock_reopened
+    assert _sim_stuck.sync_seen is False
+    assert _fix_mock.call_count == 1
+    assert _fix_mock.call_args[0][0][1] == "can0"
+
+    # 10s 冷却期内即便再次卡死也不得重复重置
+    _sock_reopened.err = OSError(_errno.ENOBUFS, "No buffer space available")
+    _sim_stuck.sync_seen = True
+    for _i in range(15):
+        _t = 203.0 + _i * 0.2
+        _sim_stuck.sync_count += 2
+        _sim_stuck.last_sync_at = _t
+        _sim_stuck.send(0x181, b"\x00" * 8, True, True, _sim_stuck.models[1], "cerb_fb")
+        _sim_stuck.tick(_t)
+    assert _sim_stuck._socketcan_recoveries == 1
+    assert _fix_mock.call_count == 1
+
+# 3) 被控对象反馈陈旧跳过发送须记入 bridge_stale_skips 并在体检日志中可见
+_sim_stale = _make_socketcan_sim(_FailingCanSocket(None))
+_sim_stale.sync_seen = True
+_sim_stale.bridge = type("_StaleBridge", (), {
+    "feedback_available": lambda _self, _mid: False,
+    "mapped": lambda _self, _mid: False,
+})()
+_sim_stale.emit_one(1, MODULE.FeedbackDeadline(100.0, {"source": "test"}))
+assert _sim_stale.bridge_stale_skips == 1
+_out_buf = _io.StringIO()
+with mock.patch.object(sys, "stdout", _out_buf):
+    _sim_stale.tick(106.0, service_bridge=False)
+assert "bridge_stale=1" in _out_buf.getvalue(), _out_buf.getvalue()
 
 print("[test_fdcan_motor_sim] OK")

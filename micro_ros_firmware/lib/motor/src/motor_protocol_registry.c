@@ -3,7 +3,7 @@
 #include "motor_protocol_adapter.h"
 
 bool motor_protocol_adapter_allows_motion(
-    const motor_protocol_adapter_t *adapter, uint8_t raw_present, uint32_t t_max_raw) {
+    const motor_protocol_adapter_t *adapter, uint16_t raw_present, uint32_t t_max_raw) {
   return adapter != &motor_protocol_cerb_adapter ||
       ((raw_present & (1U << MOTOR_PROTOCOL_PARAM_SLOT_T_MAX)) && t_max_raw > 0U);
 }

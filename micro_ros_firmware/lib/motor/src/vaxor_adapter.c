@@ -141,14 +141,13 @@ static bool vaxor_encode_mit_command(const motor_protocol_model_profile_t *profi
   return true;
 }
 
-static bool vaxor_encode_control(uint16_t node, uint8_t bus_index, bool run,
-    motor_protocol_tx_class_t tx_class,
+static bool vaxor_encode_control_frame(uint16_t node, uint8_t bus_index,
+    bool run, bool set_zero, uint8_t mode, motor_protocol_tx_class_t tx_class,
     motor_protocol_tx_frame_t *out) {
   if (out == NULL) {
     return false;
   }
-  const motor_protocol_vaxor_control_t control = {run, false,
-                                                  MOTOR_PROTOCOL_MODE_MIT};
+  const motor_protocol_vaxor_control_t control = {run, set_zero, mode};
   memset(out, 0, sizeof(*out));
   out->bus_index = bus_index;
   out->tx_class = tx_class;
@@ -159,6 +158,13 @@ static bool vaxor_encode_control(uint16_t node, uint8_t bus_index, bool run,
   out->is_brs = false;
   motor_protocol_pack_vaxor_control(&control, out->data);
   return true;
+}
+
+static bool vaxor_encode_control(uint16_t node, uint8_t bus_index, bool run,
+    motor_protocol_tx_class_t tx_class,
+    motor_protocol_tx_frame_t *out) {
+  return vaxor_encode_control_frame(node, bus_index, run, false,
+      MOTOR_PROTOCOL_MODE_MIT, tx_class, out);
 }
 
 static bool vaxor_encode_enable(const motor_protocol_model_profile_t *profile,
@@ -218,6 +224,9 @@ vaxor_config_stage_count(const motor_protocol_model_profile_t *profile,
   if (request->kind == MOTOR_PROTOCOL_CONFIG_SET_MODE) {
     return 2U;
   }
+  if (request->kind == MOTOR_PROTOCOL_CONFIG_SET_ZERO) {
+    return 1U;
+  }
   return 0U; // 增益是本地 Policy；限位仅软件（不走设备事务）；
              // READ_IDENTITY 无读对象（设备无自报型号串）→ 内核回退到
              // "协议内唯一型号"兜底绑定。
@@ -228,8 +237,18 @@ static bool vaxor_config_stage_info(uint8_t stage,
     const motor_protocol_config_request_t *request,
     motor_protocol_config_stage_info_t *out) {
   (void)profile;
-  if (request == NULL || out == NULL || request->kind != MOTOR_PROTOCOL_CONFIG_SET_MODE ||
-      stage >= 2U) {
+  if (request == NULL || out == NULL) {
+    return false;
+  }
+  if (request->kind == MOTOR_PROTOCOL_CONFIG_SET_ZERO && stage == 0U) {
+    out->waits_response = true;
+    out->timeout_ms = 500U;
+    out->param_raw_valid = false;
+    out->param_slot = MOTOR_PROTOCOL_PARAM_SLOT_NONE;
+    out->param_raw = 0U;
+    return true;
+  }
+  if (request->kind != MOTOR_PROTOCOL_CONFIG_SET_MODE || stage >= 2U) {
     return false;
   }
   out->waits_response = false;
@@ -246,11 +265,19 @@ static bool vaxor_config_encode_stage(
     uint8_t stage, const motor_protocol_model_profile_t *profile, uint16_t node,
     uint8_t bus_index, const motor_protocol_config_request_t *request,
     motor_protocol_tx_frame_t *out) {
-  if (request == NULL || out == NULL || request->kind != MOTOR_PROTOCOL_CONFIG_SET_MODE ||
-      stage >= 2U || request->mode > (uint8_t)MOTOR_PROTOCOL_MODE_POSITION) {
+  if (request == NULL || out == NULL) {
     return false;
   }
   (void)profile;
+  if (request->kind == MOTOR_PROTOCOL_CONFIG_SET_ZERO && stage == 0U) {
+    // 厂家协议指令 0004：停机(Data0=0) + 设当前位置为零点(Data1=1) + 切 MIT 模式(Data2=0)
+    return vaxor_encode_control_frame(node, bus_index, false, true,
+        MOTOR_PROTOCOL_MODE_MIT, MOTOR_PROTOCOL_TX_CLASS_P2, out);
+  }
+  if (request->kind != MOTOR_PROTOCOL_CONFIG_SET_MODE || stage >= 2U ||
+      request->mode > (uint8_t)MOTOR_PROTOCOL_MODE_POSITION) {
+    return false;
+  }
   const bool run = stage == 1U;
   if (!vaxor_encode_control(node, bus_index, run, MOTOR_PROTOCOL_TX_CLASS_P2, out)) {
     return false;
@@ -264,11 +291,24 @@ static motor_protocol_stage_outcome_t vaxor_config_on_response(
     const motor_protocol_config_request_t *request,
     const motor_protocol_raw_frame_t *response,
     motor_protocol_read_buffer_t *read_out) {
-  (void)stage;
-  (void)profile;
-  (void)request;
-  (void)response;
   (void)read_out;
+  if (request != NULL && request->kind == MOTOR_PROTOCOL_CONFIG_SET_ZERO &&
+      stage == 0U) {
+    if (response == NULL || response->is_extended || response->dlc != 20U ||
+        profile == NULL || profile->gear_ratio <= 0.0f) {
+      return MOTOR_PROTOCOL_STAGE_IGNORE;
+    }
+    motor_protocol_joint_state_t wire = {0};
+    if (!motor_protocol_unpack_vaxor_feedback(response->data, response->dlc,
+            &wire)) {
+      return MOTOR_PROTOCOL_STAGE_IGNORE;
+    }
+    const double joint_pos = wire.position / (double)profile->gear_ratio;
+    if (isfinite(joint_pos) && fabs(joint_pos) <= 0.05) {
+      return MOTOR_PROTOCOL_STAGE_ADVANCE;
+    }
+    return MOTOR_PROTOCOL_STAGE_IGNORE;
+  }
   return MOTOR_PROTOCOL_STAGE_ADVANCE; // 无响应阶段，不可达
 }
 

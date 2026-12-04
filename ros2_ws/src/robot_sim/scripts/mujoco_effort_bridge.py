@@ -19,7 +19,9 @@ PYGLFW_LIBRARY_VARIANT 必须由 launch 在导入 mujoco/glfw 前注入，
 
 from __future__ import annotations
 
+import contextlib
 import json
+import signal
 import threading
 import time
 from collections import Counter
@@ -151,6 +153,8 @@ class MujocoEffortBridge(Node):
         self._viewer_lock = threading.Lock()
         self._viewer_event = threading.Event()
         self._viewer_snapshot = None
+        self._viewer_perturb = None
+        self._viewer_xfrc = None
         self._viewer_stop = False
         self._viewer_data = None
         self._viewer_thread = None
@@ -485,10 +489,14 @@ class MujocoEffortBridge(Node):
             if not self._viewer_event.wait(timeout=0.1):
                 continue
             self._viewer_event.clear()
-            if self._viewer_stop or self.viewer is None:
+            viewer = self.viewer
+            if self._viewer_stop or viewer is None:
                 break
-            if not self.viewer.is_running():
+            if not viewer.is_running():
                 self.get_logger().info("MuJoCo viewer 已关闭，改为无头继续仿真")
+                with self._viewer_lock:
+                    self._viewer_perturb = None
+                    self._viewer_xfrc = None
                 self.viewer = None
                 break
             with self._viewer_lock:
@@ -504,15 +512,72 @@ class MujocoEffortBridge(Node):
             mujoco.mj_kinematics(self.model, self._viewer_data)
             mujoco.mj_comPos(self.model, self._viewer_data)
             mujoco.mj_tendon(self.model, self._viewer_data)
-            self.viewer.sync()
+            viewer.sync()
+            self._capture_viewer_perturb(viewer)
             interval = getattr(self, "_viewer_sync_interval", 0.0)
             if interval > 0.0:
                 time.sleep(interval)
 
+    def _capture_viewer_perturb(self, viewer) -> None:
+        """从独立渲染线程的 passive viewer 复制鼠标拖拽扰动（Ctrl+拖拽）。"""
+        lock_fn = getattr(viewer, "lock", None)
+        lock_ctx = lock_fn() if callable(lock_fn) else contextlib.nullcontext()
+        snap = None
+        fallback_xfrc = None
+        with lock_ctx:
+            pert = getattr(viewer, "perturb", None)
+            if pert is not None and (pert.active or pert.active2):
+                snap = mujoco.MjvPerturb()
+                snap.select = pert.select
+                snap.skinselect = pert.skinselect
+                snap.flexselect = pert.flexselect
+                snap.active = pert.active
+                snap.active2 = pert.active2
+                snap.refpos[:] = pert.refpos
+                snap.refquat[:] = pert.refquat
+                snap.refselpos[:] = pert.refselpos
+                snap.localpos[:] = pert.localpos
+                snap.localmass = pert.localmass
+                snap.scale = pert.scale
+                if self._viewer_data is not None:
+                    fallback_xfrc = self._viewer_data.xfrc_applied.copy()
+        with self._viewer_lock:
+            self._viewer_perturb = snap
+            self._viewer_xfrc = fallback_xfrc
+
+    def _apply_viewer_perturb(self) -> None:
+        """在物理步进前将 viewer 鼠标拖拽力施加到主仿真 self.data。"""
+        if not getattr(self, "_viewer_decoupled", False):
+            return
+        self.data.xfrc_applied[:] = 0.0
+        with self._viewer_lock:
+            pert = self._viewer_perturb
+            fallback_xfrc = self._viewer_xfrc
+        if pert is not None and (pert.active or pert.active2):
+            if pert.localmass <= 0.0 and 0 < pert.select < self.model.nbody:
+                pert.localmass = float(self.model.body_subtreemass[pert.select])
+            mujoco.mjv_applyPerturbForce(self.model, self.data, pert)
+            if fallback_xfrc is not None and not np.any(self.data.xfrc_applied) and np.any(fallback_xfrc):
+                self.data.xfrc_applied[:] = fallback_xfrc
+
     def destroy_node(self) -> bool:
         self._viewer_stop = True
+        with self._viewer_lock:
+            self._viewer_perturb = None
+            self._viewer_xfrc = None
         if hasattr(self, "_viewer_event"):
             self._viewer_event.set()
+        viewer = getattr(self, "viewer", None)
+        self.viewer = None
+        # 先发退出信号以释放被动 viewer 的非守护渲染线程，避免进程退出卡到 SIGKILL。
+        if viewer is not None and hasattr(viewer, "close"):
+            try:
+                viewer.close()
+            except Exception:
+                pass
+        thread = getattr(self, "_viewer_thread", None)
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=2.0)
         return super().destroy_node()
 
     def _tick(self) -> None:
@@ -538,6 +603,7 @@ class MujocoEffortBridge(Node):
                 # 逐步投影：把未注册输入轴（及整组缺失的输出）钉回固定值，
                 # 消除软等式在强执行器扰动下的残差。
                 for _ in range(steps):
+                    self._apply_viewer_perturb()
                     mujoco.mj_step(self.model, self.data)
                     self.hold.project()
             else:
@@ -552,6 +618,7 @@ class MujocoEffortBridge(Node):
                 np.zeros(len(self.command_joint_names)) if timed_out else self.command
             )
             for _ in range(self.steps_per_tick):
+                self._apply_viewer_perturb()
                 self._apply_effort(applied)
                 mujoco.mj_step(self.model, self.data)
 
@@ -591,11 +658,21 @@ class MujocoEffortBridge(Node):
 
 def main() -> None:
     rclpy.init()
+    bridge = None
+
+    def _handle_sigterm(_signum, _frame) -> None:
+        raise SystemExit(0)
+
+    previous_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
     try:
-        rclpy.spin(MujocoEffortBridge())
-    except KeyboardInterrupt:
+        bridge = MujocoEffortBridge()
+        rclpy.spin(bridge)
+    except (KeyboardInterrupt, SystemExit):
         pass
     finally:
+        signal.signal(signal.SIGTERM, previous_sigterm)
+        if bridge is not None:
+            bridge.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
 

@@ -778,3 +778,42 @@ def test_immediate_empty_future_exception_cannot_return_success(models):
     assert response.error == _ff(response)['error']
     assert response.error
     assert _ff(response)['pending'] is None
+
+
+def test_hil_start_fails_without_launching_simulation_when_motor_backend_exits_early():
+    import subprocess
+    from bench_msgs.srv import StartSimulation
+
+    class _CrashingBackendSystemd(FakeSystemd):
+        def __call__(self, argv, timeout_s):
+            res = super().__call__(argv, timeout_s)
+            if argv[0] == 'systemd-run' and f'--unit={UNIT_MOTOR_BACKEND}' in argv:
+                self.properties[UNIT_MOTOR_BACKEND].update({
+                    'ActiveState': 'failed',
+                    'SubState': 'failed',
+                    'ExecMainStatus': '1',
+                })
+            elif argv[0] == 'journalctl':
+                return subprocess.CompletedProcess(
+                    argv, 0, 'RuntimeError: can1: 配置不符\n', '')
+            return res
+
+    systemd = _CrashingBackendSystemd({unit: {'LoadState': 'not-found'} for unit in _UNITS})
+    node = _shell(systemd)
+    node.motor_backend = MotorSimProcessManager(
+        can_provider=lambda: [{'name': 'can1', 'up': True}],
+        serial_provider=lambda: [],
+        model_provider=lambda: [_MODEL],
+        systemd=node._systemd,
+        ready_probe=lambda _path: (_ for _ in ()).throw(RuntimeError('不可用')),
+    )
+    simulation_started = []
+    node.simulation.start = simulation_started.append
+    request = StartSimulation.Request(
+        backend='mujoco', controller_mode='firmware', transport='socketcan',
+        sim_interface='can1', model=_MODEL, physical_bus_isolated=True)
+    response = node._on_start_simulation(request, _Response())
+    assert not response.ok
+    assert 'can1' in response.error
+    assert simulation_started == []
+    assert not any(f'--unit={UNIT_SIMULATION}' in c for c in systemd.commands())

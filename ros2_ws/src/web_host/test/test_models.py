@@ -13,6 +13,7 @@ from web_host.models import (
     motor_library,
     model_transmissions,
     simulation_model_joints,
+    sync_motor_params_yaml,
 )
 
 PKG = Path(__file__).resolve().parent.parent
@@ -432,3 +433,206 @@ def test_transmission_policy_defaults_come_from_model_yaml() -> None:
     assert defaults[8] == {"kp": 0.008, "kd": 1.0}
     assert defaults[9] == {"kp": 0.008, "kd": 1.0}
     assert defaults[1] == {"kp": 30.0, "kd": 1.0}
+
+
+def test_sync_motor_params_yaml_updates_overrides_cleans_defaults_and_mirrors(tmp_path: Path) -> None:
+    import shutil
+    import yaml
+
+    src_yaml = PKG.parent / "robot_description/models/full_body_robot/config/motor_params.yaml"
+    ws = tmp_path / "ws"
+    install_cfg = ws / "install/robot_description/share/robot_description/models/full_body_robot/config"
+    src_cfg = ws / "src/robot_description/models/full_body_robot/config"
+    install_cfg.mkdir(parents=True)
+    src_cfg.mkdir(parents=True)
+    shutil.copy(src_yaml, install_cfg / "motor_params.yaml")
+    shutil.copy(src_yaml, src_cfg / "motor_params.yaml")
+
+    models_root = ws / "install/robot_description/share/robot_description/models"
+    res = sync_motor_params_yaml(
+        "full_body_robot",
+        [
+            {"motor_id": 1, "field": 8, "value": 1200.0},
+            {"motor_id": 1, "field": 9, "value": 250.0},
+            {"motor_id": 1, "field": 6, "value": 150.0},
+            {"motor_id": 1, "field": 5, "value": 1.0},
+            {"motor_id": 1, "field": 4, "value": 0.0},
+            {"motor_id": 1, "field": 0, "value": -1.5},
+        ],
+        root=models_root,
+    )
+    assert res["synced"] is True
+    assert res["updated"] == 6
+    assert len(res["paths"]) == 2
+
+    for cfg in (install_cfg / "motor_params.yaml", src_cfg / "motor_params.yaml"):
+        doc = yaml.safe_load(cfg.read_text(encoding="utf-8"))
+        m1 = next(m for m in doc["motors"] if m["id"] == 1)
+        assert m1["overrides"] == {
+            "kp_max": 1200.0,
+            "kd_max": 250.0,
+            "t_max": 150.0,
+            "direction": 1,
+            "limit_protect": False,
+            "pos_min": -1.5,
+        }
+
+    # 恢复 kp_max/kd_max 到模板默认值后，overrides 中对应键应被清理。
+    res2 = sync_motor_params_yaml(
+        "full_body_robot",
+        [
+            {"motor_id": 1, "field": 8, "value": 2500.0},
+            {"motor_id": 1, "field": 9, "value": 500.0},
+        ],
+        root=models_root,
+    )
+    assert res2["synced"] is True
+    doc2 = yaml.safe_load((src_cfg / "motor_params.yaml").read_text(encoding="utf-8"))
+    m1_after = next(m for m in doc2["motors"] if m["id"] == 1)
+    assert "kp_max" not in m1_after["overrides"]
+    assert "kd_max" not in m1_after["overrides"]
+    assert m1_after["overrides"]["t_max"] == 150.0
+
+
+def test_bff_execute_config_syncs_motor_params_yaml_only_on_param_set_success(tmp_path: Path) -> None:
+    import shutil
+    import yaml
+    from fastapi.testclient import TestClient
+    from web_host.bff.app import create_app
+    from web_host.bff.ros_gateway import MockRosGateway
+
+    src_yaml = PKG.parent / "robot_description/models/full_body_robot/config/motor_params.yaml"
+    model_dir = tmp_path / "desc"
+    cfg_dir = model_dir / "models/full_body_robot/config"
+    cfg_dir.mkdir(parents=True)
+    shutil.copy(src_yaml, cfg_dir / "motor_params.yaml")
+
+    gw = MockRosGateway()
+    next_result = {"result": {"status": 1, "failed_targets": 0}}
+    gw.register_service_handler("/motor/execute_config", lambda _req: next_result)
+    app = create_app(
+        ros_gateway=gw,
+        web_root=tmp_path / "web",
+        model_dir=str(model_dir),
+        motion_data_dir=tmp_path / "data",
+        recordings_dir=tmp_path / "rec",
+        control_mode="bench",
+        robot_model="full_body_robot",
+    )
+    with TestClient(app) as client:
+        lease = client.post("/api/control/lease/acquire", json={"client_id": "c1"}).json()
+        headers = {"X-Client-Id": "c1", "X-Lease-Token": lease["token"]}
+
+        # 失败的 PARAM_SET 不应改写 YAML。
+        next_result["result"] = {"status": 2, "failed_targets": 1}
+        r_fail = client.post(
+            "/api/motor/config",
+            headers=headers,
+            json={
+                "model": "full_body_robot",
+                "request": {
+                    "kind": 0,
+                    "param_targets": [{"motor_id": 1, "field": 8, "value": 999.0}],
+                },
+            },
+        )
+        assert r_fail.status_code == 200
+        doc = yaml.safe_load((cfg_dir / "motor_params.yaml").read_text(encoding="utf-8"))
+        assert next(m for m in doc["motors"] if m["id"] == 1)["overrides"] == {}
+
+        # 非 PARAM_SET（kind != 0）不应改写 YAML。
+        next_result["result"] = {"status": 1, "failed_targets": 0}
+        client.post(
+            "/api/motor/config",
+            headers=headers,
+            json={
+                "model": "full_body_robot",
+                "request": {
+                    "kind": 5,
+                    "param_targets": [{"motor_id": 1, "field": 8, "value": 999.0}],
+                },
+            },
+        )
+        doc = yaml.safe_load((cfg_dir / "motor_params.yaml").read_text(encoding="utf-8"))
+        assert next(m for m in doc["motors"] if m["id"] == 1)["overrides"] == {}
+
+        # 成功的 PARAM_SET 同步写回 overrides。
+        r_ok = client.post(
+            "/api/motor/config",
+            headers=headers,
+            json={
+                "model": "full_body_robot",
+                "request": {
+                    "kind": 0,
+                    "param_targets": [{"motor_id": 1, "field": 8, "value": 999.0}],
+                },
+            },
+        )
+        assert r_ok.status_code == 200
+        doc = yaml.safe_load((cfg_dir / "motor_params.yaml").read_text(encoding="utf-8"))
+        assert next(m for m in doc["motors"] if m["id"] == 1)["overrides"] == {"kp_max": 999.0}
+
+
+def test_bff_execute_config_syncs_targets_with_t_kp_kd_max(tmp_path: Path) -> None:
+    import yaml
+    from fastapi.testclient import TestClient
+    from web_host.bff.app import create_app
+    from web_host.bff.ros_gateway import MockRosGateway
+
+    model_dir = tmp_path / "desc"
+    cfg_dir = model_dir / "models/demo_robot/config"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "motor_params.yaml").write_text(
+        yaml.safe_dump({
+            "schema_version": 1,
+            "templates": {
+                "cerb_r48_101": {
+                    "pos_min": -3.14, "pos_max": 3.14, "vel_limit": 10.0,
+                    "torque_limit": 10.0, "limit_protect": True, "direction": 0,
+                    "t_max": 100.0, "kp_max": 500.0, "kd_max": 50.0,
+                },
+            },
+            "motors": [
+                {"id": 1, "joint": "j1", "template": "cerb_r48_101", "overrides": {}},
+            ],
+        }, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    gw = MockRosGateway()
+    gw.register_service_handler("/motor/execute_config", lambda _req: {"result": {"status": 1, "failed_targets": 0}})
+    app = create_app(
+        ros_gateway=gw,
+        web_root=tmp_path / "web",
+        model_dir=str(model_dir),
+        motion_data_dir=tmp_path / "data",
+        recordings_dir=tmp_path / "rec",
+        control_mode="bench",
+        robot_model="demo_robot",
+    )
+    with TestClient(app) as client:
+        lease = client.post("/api/control/lease/acquire", json={"client_id": "c1"}).json()
+        headers = {"X-Client-Id": "c1", "X-Lease-Token": lease["token"]}
+        r = client.post(
+            "/api/motor/config",
+            headers=headers,
+            json={
+                "model": "demo_robot",
+                "request": {
+                    "kind": 0,
+                    "count": 3,
+                    "targets": [
+                        {"motor_id": 1, "field": 6, "value": 300.0},
+                        {"motor_id": 1, "field": 8, "value": 2500.0},
+                        {"motor_id": 1, "field": 9, "value": 500.0},
+                    ],
+                },
+            },
+        )
+        assert r.status_code == 200
+        doc = yaml.safe_load((cfg_dir / "motor_params.yaml").read_text(encoding="utf-8"))
+        assert next(m for m in doc["motors"] if m["id"] == 1)["overrides"] == {
+            "t_max": 300.0,
+            "kp_max": 2500.0,
+            "kd_max": 500.0,
+        }

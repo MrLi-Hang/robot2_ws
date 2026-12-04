@@ -1,0 +1,18 @@
+[0.477s] Invoking command in '/home/lh/work/robot_ws/build/robot_sim': PYTHONPATH=/home/lh/work/robot_ws/build/robot_sim/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/lh/work/robot_ws/install/robot_sim/lib/python3.10/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/lh/work/robot_ws/build/robot_sim/build --no-deps symlink_data
+[0.598s] running develop
+[0.664s] running egg_info
+[0.664s] writing robot_sim.egg-info/PKG-INFO
+[0.665s] writing dependency_links to robot_sim.egg-info/dependency_links.txt
+[0.665s] writing entry points to robot_sim.egg-info/entry_points.txt
+[0.665s] writing requirements to robot_sim.egg-info/requires.txt
+[0.666s] writing top-level names to robot_sim.egg-info/top_level.txt
+[0.667s] reading manifest file 'robot_sim.egg-info/SOURCES.txt'
+[0.667s] writing manifest file 'robot_sim.egg-info/SOURCES.txt'
+[0.668s] running build_ext
+[0.668s] Creating /home/lh/work/robot_ws/install/robot_sim/lib/python3.10/site-packages/robot-sim.egg-link (link to .)
+[0.668s] Installing motion_node script to /home/lh/work/robot_ws/install/robot_sim/lib/robot_sim
+[0.668s] Installing mujoco_node script to /home/lh/work/robot_ws/install/robot_sim/lib/robot_sim
+[0.669s] 
+[0.669s] Installed /home/lh/work/robot_ws/build/robot_sim
+[0.669s] running symlink_data
+[0.681s] Invoked command in '/home/lh/work/robot_ws/build/robot_sim' returned '0': PYTHONPATH=/home/lh/work/robot_ws/build/robot_sim/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/lh/work/robot_ws/install/robot_sim/lib/python3.10/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/lh/work/robot_ws/build/robot_sim/build --no-deps symlink_data

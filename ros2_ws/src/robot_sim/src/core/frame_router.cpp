@@ -278,6 +278,36 @@ protocol::MotorFeedback FrameRouter::motor_feedback(
   return feedback;
 }
 
+bool FrameRouter::update_cerb_mit_scale(const unsigned motor_id,
+                                          const uint16_t sdo_index,
+                                          const double value) {
+  if (!std::isfinite(value) || value <= 0.0) {
+    return false;
+  }
+  bool updated = false;
+  for (std::size_t index = 0U; index < config_.motors.size(); ++index) {
+    auto &motor = config_.motors[index];
+    if (motor.protocol != "cerb" || motor.id != motor_id) {
+      continue;
+    }
+    if (sdo_index == 0x2544U) {
+      motor.mit_kp_limit = value;
+    } else if (sdo_index == 0x2545U) {
+      motor.mit_kd_limit = value;
+    } else if (sdo_index == 0x2546U) {
+      motor.mit_torque_limit_nm = value;
+    } else {
+      return false;
+    }
+    protocols_[index] = protocol::make_motor_protocol(
+        motor.protocol, motor.mit_torque_limit_nm,
+        motor.mit_position_limit_rad, motor.mit_velocity_limit_rad_s,
+        motor.mit_kp_limit, motor.mit_kd_limit);
+    updated = true;
+  }
+  return updated;
+}
+
 bool FrameRouter::frame_belongs_to_other_bus(
     const std::string &bus, const protocol::CanFrame &frame) const {
   for (std::size_t index = 0U; index < config_.motors.size(); ++index) {

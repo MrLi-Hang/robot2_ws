@@ -18,6 +18,10 @@ static_assert(PARAM_DEVICE_SLOT_COUNT == MOTOR_PROTOCOL_PARAM_SLOT_COUNT);
 static_assert(PARAM_DEVICE_SLOT_SAFETY == MOTOR_PROTOCOL_PARAM_SLOT_SAFETY);
 static_assert(PARAM_DEVICE_SLOT_DIRECTION ==
     MOTOR_PROTOCOL_PARAM_SLOT_DIRECTION);
+static_assert(PARAM_DEVICE_SLOT_T_MAX == MOTOR_PROTOCOL_PARAM_SLOT_T_MAX);
+static_assert(PARAM_DEVICE_SLOT_NODE_ID == MOTOR_PROTOCOL_PARAM_SLOT_NODE_ID);
+static_assert(PARAM_DEVICE_SLOT_KP_MAX == MOTOR_PROTOCOL_PARAM_SLOT_KP_MAX);
+static_assert(PARAM_DEVICE_SLOT_KD_MAX == MOTOR_PROTOCOL_PARAM_SLOT_KD_MAX);
 static_assert(PARAM_STORE_RECORD_COUNT >= MOTOR_CONTROL_MAX_MOTORS,
     "blob 记录数必须覆盖注册表容量");
 
@@ -65,7 +69,8 @@ size_t storage_projection_blob_to_boot(
     // 设备端原值：上电比对的唯一依据（SI 值只用于显示与换算）。
     dst->device_raw_present = rec->device_raw_present;
     for (size_t slot = 0; slot < PARAM_DEVICE_SLOT_COUNT; ++slot) {
-      dst->device_raw[slot] = rec->device_raw[slot];
+      dst->device_raw[slot] =
+          slot < 8U ? rec->device_raw[slot] : rec->device_raw_ext[slot - 8U];
     }
   }
   return count;

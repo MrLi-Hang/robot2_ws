@@ -20,6 +20,8 @@ FIELD_INDEX = {
     'direction': 5,
     't_max': 6,
     'node_id': 7,
+    'kp_max': 8,
+    'kd_max': 9,
 }
 COMPARE_FIELDS = (
     'pos_min', 'pos_max', 'vel_limit', 'torque_limit',
@@ -100,7 +102,8 @@ def diff_device_info(desired, device_info_msg, tol=1e-3):
         if entry is None:
             diffs.append(ParamDiff(mid, 'missing', 1.0, 0.0))
             continue
-        for field in COMPARE_FIELDS:
+        fields = list(COMPARE_FIELDS) + [k for k in ('kp_max', 'kd_max') if k in target]
+        for field in fields:
             expected = float(1 if target[field] else 0) if field == 'limit_protect' else float(target[field])
             actual = _entry_actual_value(entry, field)
             if not math.isfinite(actual) or abs(expected - actual) > tol:
