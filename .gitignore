@@ -18,6 +18,7 @@
 /micro_ros_firmware/.pio/
 /micro_ros_firmware/.host-build/
 /micro_ros_firmware/build/
+/micro_ros_firmware/build-host-tests/
 /micro_ros_firmware/test/host/build/
 /micro_ros_firmware/libmicroros/
 
