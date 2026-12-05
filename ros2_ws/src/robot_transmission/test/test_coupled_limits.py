@@ -26,3 +26,17 @@ def test_motion_projection_keeps_a_valid_path_and_frame_speed():
             workspace.validate({'a': a, 'b': b})
     next_frame = workspace.project_step(limits, following, {'a': 0., 'b': .08}, step)
     np.testing.assert_allclose([next_frame['a'], next_frame['b']], [0., .05])
+
+
+def test_project_step_groups_filter_ignores_other_out_of_bounds_group():
+    workspace = CoupledLimits({
+        'g1': {'joints': ['a', 'b'], 'lower': [-.1, -.1], 'step': .1, 'valid_rows': ['010', '111', '010']},
+        'g2': {'joints': ['c', 'd'], 'lower': [-.1, -.1], 'step': .1, 'valid_rows': ['010', '111', '010']},
+    }, ['a', 'b', 'c', 'd'])
+    limits = dict.fromkeys(['a', 'b', 'c', 'd'], (-.1, .1))
+    previous = {'a': 0., 'b': 0., 'c': .09, 'd': .09}
+    requested = {'a': .09, 'b': .08, 'c': .09, 'd': .09}
+    step = dict.fromkeys(['a', 'b', 'c', 'd'], float('inf'))
+    result = workspace.project_step(limits, previous, requested, step, groups=['g1'])
+    workspace.validate(result, groups=['g1'])
+    assert (result['c'], result['d']) == (.09, .09)

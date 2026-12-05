@@ -6,7 +6,7 @@
 关节状态发布器直接发 /joint_states，robot_state_publisher 按 URDF 树发 TF。
 full_body_robot 默认精确发布 Standing 初始角，可用 joint_state_gui:=true 调关节。
 
-默认模型为 half_body_robot（两条互不相连的 9 轴链共 18 轴，link 名大写 `Joint_linkN` /
+默认模型为 full_body_robot（带关节限位，供 RViz 显示与联合调试）。
 `Joint_linkN.N`，joint 名小写）。
 """
 
@@ -56,7 +56,7 @@ def generate_launch_description():
         [
             DeclareLaunchArgument(
                 "model",
-                default_value="half_body_robot",
+                default_value="full_body_robot",
                 description="models/ 下的模型目录名",
             ),
             DeclareLaunchArgument(

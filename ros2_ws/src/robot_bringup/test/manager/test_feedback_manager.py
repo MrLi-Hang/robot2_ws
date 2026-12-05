@@ -546,6 +546,27 @@ def test_inventory_rejects_old_session_duplicate_ids_and_future_source():
     assert inventory.current(now,1.)==([],100)
 
 
+def test_feedback_inventory_excludes_unconfigured_and_configuring_motors():
+    from bench_manager.feedback_manager import FeedbackInventory
+    from can_bridge_msgs.msg import MotorSystemState, MotorControlState
+    inventory = FeedbackInventory()
+    now = 1_000_000_000
+    frame = MotorSystemState(
+        header=_hdr(now),
+        schema_version=6,
+        session_id=100,
+        sequence=1,
+        control_states=[
+            MotorControlState(motor_id=1, online=True, control_lifecycle=1, state_age_ms=10),
+            MotorControlState(motor_id=2, online=True, control_lifecycle=2, state_age_ms=10),
+            MotorControlState(motor_id=3, online=True, control_lifecycle=3, state_age_ms=10),
+            MotorControlState(motor_id=4, online=True, control_lifecycle=10, state_age_ms=10),
+        ],
+    )
+    assert inventory.observe(frame, now, 1.0)
+    assert inventory.current(now, 1.0) == ([2, 3], 100)
+
+
 def test_hil_uses_model_dds_profile_and_profile_change_replaces_session(setup_feedback, clock):
     manager, fake = setup_feedback
     kwargs = dict(agent_running=True, motor_ids=[1], session_id=100,

@@ -868,7 +868,8 @@ def build():
                 g_controls.append({'name': ctrl_name, 'joint': f'{name}_{jn}'})
                 side = jn.removeprefix(f'{name}_flange_').removeprefix('flange_').removesuffix('_x')
                 flanges[ctrl_name] = f'{name}_{side}_rod' if name in ('waist', 'hips') else f'{name}_flange_{side}_rod'
-        controls[group['motor_numbers'][0]] = g_controls
+        for mid, ctrl in zip(group['motor_numbers'], g_controls):
+            controls[mid] = [ctrl]
 
     controlled_joints = [jn for jn, j in joints.items() if j.get('type') != 'fixed']
     ET.SubElement(custom, 'text', name='robot_sim_joint_position', data=json.dumps({
@@ -953,7 +954,6 @@ def build():
     motor_specs = yaml.safe_load(MOTOR_SPECS_YAML.read_text(encoding='utf-8'))['motor_types']
     motor_params = yaml.safe_load(PARAMS_YAML.read_text(encoding='utf-8'))['motors']
     template_by_id = {int(entry['id']): entry['template'] for entry in motor_params}
-    group_motor_ids = {g['motor_numbers'][0]: list(g['motor_numbers']) for g in groups.values()}
 
     torque_root = deepcopy(root)
     torque_custom = torque_root.find('custom')
@@ -1001,8 +1001,8 @@ def build():
     torque_actuators.clear()
     motor_driven_specs = {}
     for num in sorted(controls):
-        mids = group_motor_ids.get(num, [num])
-        for mid, ctrl in zip(mids, controls[num]):
+        for ctrl in controls[num]:
+            mid = num
             tmpl_name = template_by_id[mid]
             spec = motor_specs[tmpl_name]['parameters']
             damping = float(spec.get('viscous_damping_nm_s_per_rad', 0.1))

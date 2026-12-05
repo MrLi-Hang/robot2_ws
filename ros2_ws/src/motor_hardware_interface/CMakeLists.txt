@@ -15,6 +15,7 @@ find_package(rclcpp_lifecycle REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(robot_transmission REQUIRED)
 find_package(robot_description REQUIRED)
+find_package(yaml_cpp_vendor REQUIRED)
 
 add_library(${PROJECT_NAME} SHARED
   src/micro_ros_system.cpp
@@ -26,6 +27,7 @@ target_include_directories(${PROJECT_NAME} PUBLIC
   $<INSTALL_INTERFACE:include>)
 ament_target_dependencies(${PROJECT_NAME}
   can_bridge_msgs diagnostic_msgs hardware_interface controller_interface realtime_tools sensor_msgs pluginlib rclcpp rclcpp_lifecycle robot_transmission std_msgs)
+target_link_libraries(${PROJECT_NAME} yaml-cpp)
 
 pluginlib_export_plugin_description_file(hardware_interface hardware_plugins.xml)
 pluginlib_export_plugin_description_file(controller_interface controller_plugins.xml)

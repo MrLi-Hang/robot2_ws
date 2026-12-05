@@ -205,7 +205,7 @@ def test_slcan_mit_to_mujoco_torque_closed_loop(tmp_path: Path, monkeypatch: pyt
         assert any(f[0] == 0x301 for f in rx_frames), f"No CERB SYNC feedback received (log: {log_path})"
         assert len(latest_effort) == 37
 
-        # 使能 VAXOR 13 (left_wrist_flange_proximal, actuator_reduction=-1)
+        # 使能 VAXOR 13 (left_wrist_flange_proximal, actuator_reduction=+1)
         send_can(0x502 + 4 * 13, bytes([1, 0, 0, 0, 0, 0, 0, 0]), is_fd=False, brs=False)
         spin_for(0.05)
         rx_frames.clear()
@@ -218,9 +218,9 @@ def test_slcan_mit_to_mujoco_torque_closed_loop(tmp_path: Path, monkeypatch: pyt
             send_can(0x501 + 4 * 13, _encode_vaxor_mit(0.0, 0.0, 0.0, 0.0, 0.5))
             spin_for(0.02)
 
-        assert latest_effort[0] == pytest.approx(-5.05, abs=0.15)
-        assert latest_effort[1] == pytest.approx(-5.05, abs=0.15)
-        assert latest_effort[12] == pytest.approx(-0.6825, abs=0.05)
+        assert latest_effort[0] == pytest.approx(5.05, abs=0.15)
+        assert latest_effort[1] == pytest.approx(5.05, abs=0.15)
+        assert latest_effort[12] == pytest.approx(0.6825, abs=0.05)
         assert latest_js["waist_yaw"][2] == pytest.approx(latest_effort[0], abs=0.1)
         assert latest_js["waist_flange_plus_x"][2] == pytest.approx(latest_effort[1], abs=0.1)
         assert latest_js["left_wrist_flange_proximal"][2] == pytest.approx(latest_effort[12], abs=0.05)
@@ -239,16 +239,16 @@ def test_slcan_mit_to_mujoco_torque_closed_loop(tmp_path: Path, monkeypatch: pyt
             send_can(0x110 | 1, _encode_cerb_mit(0.0, 0.0, 0.0, 0.0, 100.0))
             send_can(0x501 + 4 * 13, _encode_vaxor_mit(0.0, 0.0, 0.0, 0.0, 2.0))
             spin_for(0.02)
-        assert latest_effort[0] == pytest.approx(-45.0, abs=0.1)
-        assert latest_js["waist_yaw"][2] == pytest.approx(-45.0, abs=0.1)
-        assert latest_effort[12] == pytest.approx(-1.8, abs=0.02)
-        assert latest_js["left_wrist_flange_proximal"][2] == pytest.approx(-1.8, abs=0.02)
+        assert latest_effort[0] == pytest.approx(45.0, abs=0.1)
+        assert latest_js["waist_yaw"][2] == pytest.approx(45.0, abs=0.1)
+        assert latest_effort[12] == pytest.approx(1.8, abs=0.02)
+        assert latest_js["left_wrist_flange_proximal"][2] == pytest.approx(1.8, abs=0.02)
 
         # 4. PD 双向力矩符号：在当前执行器位置两侧分别给目标（kd=0），验证力矩反向
         def pd_efforts(delta_act_rad: float) -> tuple[float, float]:
-            # m2 (red=-1): act_pos = -joint_pos; m13 (red=-1): act_pos = -joint_pos
-            m2_tgt = -latest_js["waist_flange_plus_x"][0] + delta_act_rad
-            m13_tgt = -latest_js["left_wrist_flange_proximal"][0] + delta_act_rad
+            # m2 (red=+1): act_pos = +joint_pos; m13 (red=+1): act_pos = +joint_pos
+            m2_tgt = latest_js["waist_flange_plus_x"][0] + delta_act_rad
+            m13_tgt = latest_js["left_wrist_flange_proximal"][0] + delta_act_rad
             for _ in range(3):
                 send_can(0x080, b"", is_fd=False, brs=False)
                 send_can(0x110 | 2, _encode_cerb_mit(m2_tgt, 0.0, 40.0, 0.0, 0.0))
@@ -258,8 +258,8 @@ def test_slcan_mit_to_mujoco_torque_closed_loop(tmp_path: Path, monkeypatch: pyt
 
         eff2_pos, eff13_pos = pd_efforts(+0.5)
         eff2_neg, eff13_neg = pd_efforts(-0.5)
-        assert eff2_pos < -1.0 and eff2_neg > 1.0, (eff2_pos, eff2_neg)
-        assert eff13_pos < -0.1 and eff13_neg > 0.1, (eff13_pos, eff13_neg)
+        assert eff2_pos > 1.0 and eff2_neg < -1.0, (eff2_pos, eff2_neg)
+        assert eff13_pos > 0.1 and eff13_neg < -0.1, (eff13_pos, eff13_neg)
         assert all(math.isfinite(x) for x in latest_effort)
 
         # 5. 断流超时（>0.5s）清零

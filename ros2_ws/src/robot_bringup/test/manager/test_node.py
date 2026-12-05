@@ -33,7 +33,7 @@ from bench_manager.systemd_units import (
 )
 
 _UNITS = (UNIT_SIMULATION, UNIT_MOTOR_BACKEND, UNIT_AGENT, UNIT_FEEDBACK)
-_MODEL = 'half_body_robot'
+_MODEL = 'full_body_robot'
 
 
 class _Response:
@@ -189,14 +189,14 @@ def test_snapshot_state_is_derived_from_the_unit() -> None:
     systemd = _all_absent()
     systemd.properties[UNIT_SIMULATION] = {
         'LoadState': 'loaded', 'ActiveState': 'failed', 'SubState': 'failed',
-        'ExecMainStatus': '2', 'Environment': 'BENCH_SIM_MODEL=half_body_robot'}
+        'ExecMainStatus': '2', 'Environment': 'BENCH_SIM_MODEL=full_body_robot'}
     node = _shell(systemd)
 
     snapshot = json.loads(node._snapshot_json())
 
     assert snapshot['simulation']['state'] == 'failed'
     assert snapshot['simulation']['returncode'] == 2
-    assert snapshot['simulation']['config'] == {'model': 'half_body_robot'}
+    assert snapshot['simulation']['config'] == {'model': 'full_body_robot'}
 
 
 def test_feedback_tick_runs_even_without_status_subscribers() -> None:
@@ -368,7 +368,7 @@ def test_simulation_request_keeps_the_confirmation_bit() -> None:
     message.backend = 'gazebo'
     message.transport = 'socketcan'
     message.controller_mode = 'firmware'
-    message.model = 'half_body_robot'
+    message.model = 'full_body_robot'
     message.sim_interface = 'can0'
     message.physical_bus_isolated = True
 
@@ -472,7 +472,8 @@ def test_configure_subscribes_to_real_control_status_without_creating_a_ros_grap
     node.create_timer = lambda *args: object()
     assert node.on_configure(None) is TransitionCallbackReturn.SUCCESS
     from can_bridge_msgs.msg import MotorSystemState
-    assert subscriptions == [(MotorSystemState, '/motor/state', node._feedback_inventory.observe, 10),
+    from rclpy.qos import qos_profile_sensor_data
+    assert subscriptions == [(MotorSystemState, '/motor/state', node._feedback_inventory.observe, qos_profile_sensor_data),
                              (String, '/control/status', node._on_control_status, 10)]
     assert '/bench/start_gravity_feedforward' in services
     assert '/bench/stop_gravity_feedforward' in services
@@ -566,14 +567,20 @@ def test_tick_expires_pending_request_even_without_status_subscribers(models):
     assert node._gravity_client.pending[0].cancelled()
 
 
-def test_set_gain_requires_active_enabled_controller(models):
+def test_set_gain_allows_preset_when_disabled_and_requires_fresh_status(models):
     node = _shell(_all_absent(), models)
-    _observe(node, mode='manual', gravity_enabled=True)
+    _observe(node, mode='stopped', gravity_enabled=False)
     response = node._on_set_gravity_feedforward_gain(
         type('Request', (), {'effort_gain': 0.5})(), _Response())
-    assert not response.ok
-    assert 'not running' in _ff(response)['error']
-    assert not node._gravity_client.requests
+    assert response.ok and _ff(response)['pending'] == 'gain'
+    assert _values(node._gravity_client) == [{'effort_gain': 0.5}]
+
+    stale_node = _shell(_all_absent(), models)
+    stale_response = stale_node._on_set_gravity_feedforward_gain(
+        type('Request', (), {'effort_gain': 0.5})(), _Response())
+    assert not stale_response.ok
+    assert 'stale' in _ff(stale_response)['error']
+    assert not stale_node._gravity_client.requests
 
 
 def test_gain_changes_only_on_real_readback(models):

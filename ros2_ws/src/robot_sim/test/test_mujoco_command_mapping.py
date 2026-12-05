@@ -13,7 +13,7 @@ from types import ModuleType
 HERE = Path(__file__).parent
 MODULE_PATH = HERE.parent / "scripts" / "mujoco_command_mapping.py"
 
-# 第一链 1..9 后接第二链 1.1..9.9：这是 half_body_robot 的拓扑顺序，也是 MJCF 的声明顺序。
+# 第一链 1..9 后接第二链 1.1..9.9：这是示例模型的拓扑顺序，也是 MJCF 的声明顺序。
 TOPOLOGY = [
     "joint_link1", "joint_link2", "joint_link3", "joint_link4", "joint_link5",
     "joint_link6", "joint_link7", "joint_link8", "joint_link9",
@@ -71,7 +71,7 @@ def test_dotted_names_are_not_sorted() -> None:
         (index, index) for index in range(len(TOPOLOGY))
     ]
 
-    # 反证：字典序与拓扑序在 half_body_robot 上确实不同，所以"按名字"不是空话。
+    # 反证：字典序与拓扑序在该测试模型上确实不同，所以"按名字"不是空话。
     assert sorted(TOPOLOGY) != TOPOLOGY
 
 

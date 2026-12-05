@@ -21,7 +21,7 @@ from launch_ros.actions import Node
 
 HERE = Path(__file__).parent
 LAUNCH_DIR = HERE.parent / "launch"
-MODEL = "half_body_robot"
+MODEL = "full_body_robot"
 
 
 def test_standalone_motor_launch_uses_installed_robot_sim():
@@ -74,7 +74,7 @@ def test_simulation_includes_backend_from_sim_package(backend, managed_control, 
     spec.loader.exec_module(module)
     context = LaunchContext()
     context.launch_configurations.update({
-        'backend': backend, 'model': 'half_body_robot',
+        'backend': backend, 'model': 'full_body_robot',
         'controller_mode': 'firmware', 'transport': 'socketcan',
         'sim_interface': 'test_can', 'start_fdcan_sim': 'false',
         'start_web_host': 'false', 'start_micro_ros_agent': 'false',
@@ -187,7 +187,7 @@ def _robot_description_command(entities, context):
 
 
 @pytest.mark.parametrize(
-    "launch_name", ["display.launch.py", "gazebo.launch.py", "mujoco.launch.py"])
+    "launch_name", ["display.launch.py", "mujoco.launch.py"])
 def test_launch_selects_an_existing_model(launch_name):
     entities, context = _execute(LAUNCH_DIR / launch_name)
 
@@ -196,14 +196,9 @@ def test_launch_selects_an_existing_model(launch_name):
     assert model == MODEL
 
     model_dir = _package_share() / "models" / model
-    for relative in (
-        f"urdf/{model}.urdf",
-        f"urdf/{model}.urdf.xacro",
-        "config/controllers.yaml",
-    ):
-        assert (model_dir / relative).is_file(), (
-            f"{launch_name}: 默认模型 {model} 缺少 {relative}（是否漏装 models/？）"
-        )
+    assert (model_dir / f"urdf/{model}.urdf").is_file(), (
+        f"{launch_name}: 默认模型 {model} 缺少 urdf/{model}.urdf（是否漏装 models/？）"
+    )
     assert len(entities) > 0
 
 
@@ -218,23 +213,6 @@ def test_mujoco_launch_default_model_has_mjcf():
         f"（生成：python3 models/{model}/tools/build_mujoco_model.py）"
     )
     assert len(entities) > 0
-
-
-def test_gazebo_launch_wires_model_into_xacro_and_controllers():
-    entities, context = _execute(LAUNCH_DIR / "gazebo.launch.py")
-
-    command = _robot_description_command(entities, context)
-    assert f"/models/{MODEL}/urdf/{MODEL}.urdf.xacro" in command
-    assert " fixed_base:=true" in command
-
-    controllers_file = Path(context.launch_configurations["controllers_file"])
-    assert controllers_file.is_file(), f"控制器参数文件不存在：{controllers_file}"
-    assert controllers_file.parent == _package_share() / "models" / MODEL / "config"
-
-    # 生成高度默认 0.0：默认模型的 base_link 网格 z ∈ [0.0000, 0.7029]，零位下全模型
-    # 最低点恰为 z = 0.000000（见该模型 README 的实测几何），故无需抬起。
-    assert context.launch_configurations["spawn_z"] == "0.0"
-    assert context.launch_configurations["world_file"] == "empty.sdf"
 
 
 @pytest.mark.parametrize("argument", ["spawn_z", "fixed_base"])

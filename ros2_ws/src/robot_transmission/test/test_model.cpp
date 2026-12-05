@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -140,4 +141,61 @@ TEST_F(ModelTest, LinearEffortRemainsBackwardCompatible) {
   EXPECT_EQ(a.size(),2U);
   auto j=m.actuator_effort_to_joint(a);
   EXPECT_NEAR(j.at("yaw"),2,1e-12); EXPECT_NEAR(j.at("pitch"),4,1e-12);
+}
+TEST_F(ModelTest, ParallelLinkageRoundTripsOutsideCadBoundsWhileRejectingUnreachable) {
+  std::ofstream(root / "driver.yaml") <<
+    "motor_hardware:\n"
+    "  motors:\n"
+    "    motor_16: {id: 16}\n"
+    "    motor_15: {id: 15}\n";
+  std::ofstream(root / "transmissions.yaml") <<
+    "transmissions:\n"
+    "  right_shoulder:\n"
+    "    plugin: robot_transmission/ParallelLinkageTransmission\n"
+    "    actuators: [motor_16, motor_15]\n"
+    "    joints: [right_scapula_yaw, right_scapula_roll]\n"
+    "    actuator_reduction: [1, 1]\n"
+    "    joint_reduction: [1, 1]\n"
+    "    joint_offset: [0, 0]\n"
+    "    parameters:\n"
+    "      direct_first: '1'\n"
+    "      joint1_origin: -0.023734028881999505 -0.059000255270200128 1.3143895908260037\n"
+    "      joint1_axis: -2.7755575615628909e-16 1.4000000048142169e-08 1\n"
+    "      joint2_origin: 0.0090659711280004981 -0.064000254920400124 1.3346895908960037\n"
+    "      joint2_axis: 1 1.9999999434361371e-09 0\n"
+    "      motor1_bounds: -1.6708 1.09484\n"
+    "      motor2_bounds: -0.172701 1.42885\n"
+    "      motor2_origin: 8.3970588694054493e-05 -0.094347034973365093 1.2321895223208585\n"
+    "      motor2_axis: -0.036840638118567713 0.9993211532750671 -8.1650508861302458e-08\n"
+    "      motor2_ball: -0.016711141758002621 -0.09496619883207133 1.2213479093180892\n"
+    "      motor2_platform: -0.024234191704674689 -0.097662668081289539 1.3279546561072775\n"
+    "      motor2_length: '0.10690587302803434'\n";
+  auto m = rt::Model::load((root / "driver.yaml").string());
+  auto j = m.actuator_to_joint({
+    {"motor_16", rt::Axis(0.7277, 0.1, 0.2)},
+    {"motor_15", rt::Axis(-0.3113, -0.2, 0.3)},
+  });
+  EXPECT_NEAR(j.at("right_scapula_yaw").position, 0.7277, 1e-6);
+  EXPECT_NEAR(j.at("right_scapula_roll").position, 0.164626, 1e-4);
+  EXPECT_TRUE(std::isfinite(j.at("right_scapula_roll").velocity));
+  EXPECT_TRUE(std::isfinite(j.at("right_scapula_roll").effort));
+  auto a = m.joint_to_actuator(j);
+  EXPECT_NEAR(a.at("motor_16").position, 0.7277, 1e-6);
+  EXPECT_NEAR(a.at("motor_16").velocity, 0.1, 1e-6);
+  EXPECT_NEAR(a.at("motor_16").effort, 0.2, 1e-6);
+  EXPECT_NEAR(a.at("motor_15").position, -0.3113, 1e-6);
+  EXPECT_NEAR(a.at("motor_15").velocity, -0.2, 1e-6);
+  EXPECT_NEAR(a.at("motor_15").effort, 0.3, 1e-6);
+  EXPECT_THROW(m.joint_to_actuator({
+    {"right_scapula_yaw", rt::Axis(0.0)},
+    {"right_scapula_roll", rt::Axis(1.5)},
+  }), std::invalid_argument);
+  EXPECT_THROW(m.actuator_to_joint({
+    {"motor_16", rt::Axis(0.0)},
+    {"motor_15", rt::Axis(2.8)},
+  }), std::invalid_argument);
+  EXPECT_THROW(m.joint_to_actuator({
+    {"right_scapula_yaw", rt::Axis(0.0)},
+    {"right_scapula_roll", rt::Axis(1.5)},
+  }), std::invalid_argument);
 }

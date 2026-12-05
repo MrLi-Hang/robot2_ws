@@ -5,6 +5,7 @@
 """
 
 from collections import deque
+import math
 from pathlib import Path
 from typing import Dict, List, Sequence
 import xml.etree.ElementTree as ET
@@ -110,13 +111,100 @@ def disabled_gravity_joints(config_file: str) -> List[str]:
     return list(disabled_config_metadata(config_file)['joints'])
 
 
+def coupled_gravity_joints(config_file: str) -> List[str]:
+    """Return joint names belonging to multi-joint coupled linkage groups."""
+    from robot_transmission import Model
+    model = Model.load(str(config_file))
+    return list(dict.fromkeys(
+        joint
+        for group in model.groups
+        if len(group.joints) > 1
+        for joint in group.joints
+    ))
+
+
+def gravity_excluded_metadata(config_file: str) -> Dict[str, List]:
+    """Return groups, joints, and motor IDs excluded from gravity compensation."""
+    path = Path(config_file)
+    if not path.is_file():
+        return {'groups': [], 'joints': [], 'motor_ids': [], 'configured_motor_ids': []}
+    document = yaml.safe_load(path.read_text(encoding='utf-8')) or {}
+    hardware = document.get('motor_hardware') or {}
+    raw_ids = hardware.get('gravity_excluded_motor_ids')
+    if raw_ids is None:
+        raw_ids = []
+    if not isinstance(raw_ids, list):
+        raise ValueError('gravity_excluded_motor_ids must be a list of motor IDs in 1..64')
+    configured_ids = set()
+    for item in raw_ids:
+        if type(item) is not int or not 1 <= item <= 64:
+            raise ValueError(f'invalid gravity_excluded_motor_ids entry: {item!r}')
+        configured_ids.add(item)
+
+    from robot_transmission import Model
+    model = Model.load(str(path))
+    actuator_ids = model.actuator_ids
+    groups: List[str] = []
+    joints: List[str] = []
+    motor_ids: List[int] = []
+    for group in model.groups:
+        group_ids = [int(actuator_ids[actuator]) for actuator in group.actuators]
+        is_coupled = len(group.joints) > 1 or len(group.actuators) > 1
+        is_excluded = any(mid in configured_ids for mid in group_ids)
+        if is_coupled or is_excluded:
+            groups.append(str(group.name))
+            joints.extend(str(joint) for joint in group.joints)
+            motor_ids.extend(group_ids)
+
+    return {
+        'groups': list(dict.fromkeys(groups)),
+        'joints': list(dict.fromkeys(joints)),
+        'motor_ids': list(dict.fromkeys(motor_ids)),
+        'configured_motor_ids': sorted(configured_ids),
+    }
+
+
+def gravity_excluded_joints(config_file: str) -> List[str]:
+    """Return joint names excluded from gravity compensation by coupling or motor ID."""
+    return list(gravity_excluded_metadata(config_file)['joints'])
+
+
+def default_gravity_joint_effort_gains(config_file: str, joints: Sequence[str]) -> Dict[str, float]:
+    """Return per-joint default gravity effort gains from motor_driver.yaml filtered to active joints."""
+    path = Path(config_file)
+    if not path.is_file():
+        return {}
+    document = yaml.safe_load(path.read_text(encoding='utf-8')) or {}
+    hardware = document.get('motor_hardware') or {}
+    raw_gains = hardware.get('gravity_joint_effort_gains')
+    if raw_gains is None:
+        return {}
+    if not isinstance(raw_gains, dict):
+        raise ValueError('gravity_joint_effort_gains must be a mapping of joint name to [0, 2] gain')
+    from robot_transmission import Model
+    known_joints = set(Model.load(str(path)).joint_names)
+    active_joints = set(joints)
+    filtered: Dict[str, float] = {}
+    for name, value in raw_gains.items():
+        if not isinstance(name, str) or name not in known_joints:
+            raise ValueError(f'gravity_joint_effort_gains contains unknown joint: {name}')
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f'gravity_joint_effort_gains.{name} must be a finite number in [0, 2]')
+        gain = float(value)
+        if not math.isfinite(gain) or not 0.0 <= gain <= 2.0:
+            raise ValueError(f'gravity_joint_effort_gains.{name} must be a finite number in [0, 2]')
+        if name in active_joints:
+            filtered[name] = gain
+    return filtered
+
+
 def analyze_gravity_subset(
     urdf_file: str,
     controlled_joints: Sequence[str],
     ignored_joints: Sequence[str] = (),
     assumed_zero_joints: Sequence[str] = (),
 ) -> Dict[str, object]:
-    """逐关节校验重力补偿资格：下游缺失的关节跳过不补偿，不阻塞其余完整分支。"""
+    """逐关节校验重力补偿资格：未接入标量关节（含下游）按零位计算，不阻塞上游关节。"""
     controlled_list = list(controlled_joints)
     if not controlled_list:
         return {'eligible_joints': [], 'skipped_joints': [], 'error': '重力补偿缺少受控关节'}
@@ -182,9 +270,8 @@ def analyze_gravity_subset(
 
     fatal_controlled: List[str] = []
     unsupported_descendants: List[str] = []
-    missing_descendants: List[str] = []
     unsupported_ancestors: List[str] = []
-    seen = {'fc': set(), 'ud': set(), 'md': set(), 'ua': set()}
+    seen = {'fc': set(), 'ud': set(), 'ua': set()}
 
     def add_unique(bucket: List[str], key: str, item: str) -> None:
         if item not in seen[key]:
@@ -205,9 +292,6 @@ def analyze_gravity_subset(
             if not is_scalar.get(desc, False):
                 joint_ok = False
                 add_unique(unsupported_descendants, 'ud', desc)
-            elif (desc not in controlled or desc in ignored) and desc not in assumed_zero:
-                joint_ok = False
-                add_unique(missing_descendants, 'md', desc)
         for anc in ancestors(name):
             if not is_scalar.get(anc, False):
                 joint_ok = False
@@ -224,8 +308,6 @@ def analyze_gravity_subset(
         parts: List[str] = []
         if unsupported_descendants:
             parts.append('下游关节不支持重力补偿：' + '、'.join(unsupported_descendants))
-        if missing_descendants:
-            parts.append('局部重力补偿缺少下游关节：' + '、'.join(missing_descendants))
         if unsupported_ancestors:
             parts.append('上游关节不支持重力补偿：' + '、'.join(unsupported_ancestors))
         error = '；'.join(parts) if parts else '当前受控关节均不满足重力补偿条件'

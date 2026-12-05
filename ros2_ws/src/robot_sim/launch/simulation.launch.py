@@ -728,7 +728,7 @@ def launch_simulation(context):
     model = LaunchConfiguration("model").perform(context)
     # 电机拓扑来源：显式 motor_config_file 优先；留空时优先**模型目录自带**的
     # config/motor_driver.simulation.yaml，其次 motor_driver.yaml，否则回落权威整机配置。
-    # 默认模型 half_body_robot 自带这份（第二条链也有电机，18 个关节全在拓扑里）。
+    # 仿真拓扑描述该模型参与模拟的电机映射。
     requested_config = LaunchConfiguration("motor_config_file").perform(context)
     if requested_config:
         motor_driver_path = Path(requested_config).resolve()
@@ -1320,7 +1320,7 @@ def generate_launch_description() -> LaunchDescription:
             ),
             DeclareLaunchArgument(
                 "model",
-                default_value="half_body_robot",
+                default_value="full_body_robot",
                 description="models/ 下含 simulation_topology.yaml 的模型目录",
             ),
             DeclareLaunchArgument(

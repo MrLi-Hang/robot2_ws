@@ -206,9 +206,9 @@ def build(model, output, motor_types=None, torque_sim=False):
     by_name = {a.get('name'): a for a in actuators}
     mechanism_inputs = {2: 'waist_flange_plus_x', 3: 'waist_flange_minus_x',
                         4: 'hips_flange_plus_x', 5: 'hips_flange_minus_x',
-                        6: 'left_shoulder_axis_1_direct', 7: 'left_shoulder_flange_linkage',
+                        6: 'left_shoulder_flange_linkage', 7: 'left_shoulder_axis_1_direct',
                         13: 'left_wrist_flange_proximal', 14: 'left_wrist_flange_distal',
-                        15: 'right_shoulder_axis_1_direct', 16: 'right_shoulder_flange_linkage',
+                        15: 'right_shoulder_flange_linkage', 16: 'right_shoulder_axis_1_direct',
                         22: 'right_wrist_flange_proximal', 23: 'right_wrist_flange_distal'}
     expected_names = [mechanism_inputs.get(node, f'motor_{node:02}') for node in range(1, 38)]
     if set(by_name) != set(expected_names):
@@ -227,9 +227,9 @@ def build(model, output, motor_types=None, torque_sim=False):
         if vaxor:
             command = {'kp': 0.008, 'kd': 1.0}
         elif motor_type == 'cerb_r48_101':
-            command = {'kp': 120.0, 'kd': 2.5}
+            command = {'kp': 30.0, 'kd': 1.0}
         else:
-            command = {'kp': 120.0, 'kd': 3.0}
+            command = {'kp': 60.0, 'kd': 2.0}
         motors[name] = {'id': node, 'joint': joint, 'type': motor_type, 'bus': 'arm', 'command': command}
         profile_name = f'{motor_type}_{node:02}'
         plant = {'kp': command['kp'], 'kd': command['kd']}
@@ -254,6 +254,19 @@ def build(model, output, motor_types=None, torque_sim=False):
     (output / 'urdf/full_body_robot.hil.urdf').write_text(control_description)
     (output / 'config').mkdir(parents=True, exist_ok=True)
     driver = {'motor_hardware': {'motor_specs_file': os.path.relpath(specs_path, output / 'config'),
+                                'gravity_excluded_motor_ids': [1, 2, 3, 4, 5, 6, 7, 13, 14, 15, 16, 22, 23],
+                                'gravity_joint_effort_gains': {
+                                    'left_shoulder_pitch': 0.4, 'left_shoulder_roll': 0.4,
+                                    'left_shoulder_yaw': 0.4, 'left_elbow_pitch': 0.4, 'left_forearm_yaw': 0.4,
+                                    'right_shoulder_pitch': 0.4, 'right_shoulder_roll': 0.4,
+                                    'right_shoulder_yaw': 0.4, 'right_elbow_pitch': 0.4, 'right_forearm_yaw': 0.4,
+                                    'left_hip_pitch': 0.5, 'left_hip_roll': 0.5, 'left_hip_yaw': 0.5,
+                                    'left_knee_pitch': 0.5, 'left_shank_yaw': 0.5,
+                                    'left_ankle_pitch': 0.5, 'left_ankle_roll': 0.5,
+                                    'right_hip_pitch': 0.5, 'right_hip_roll': 0.5, 'right_hip_yaw': 0.5,
+                                    'right_knee_pitch': 0.5, 'right_shank_yaw': 0.5,
+                                    'right_ankle_pitch': 0.5, 'right_ankle_roll': 0.5,
+                                },
                                 'buses': {'arm': {'transport': 'socketcan', 'interface': 'can0'}}, 'motors': motors}}
     sim_driver = copy.deepcopy(driver)
     if torque_sim:

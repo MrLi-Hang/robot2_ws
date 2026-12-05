@@ -69,7 +69,7 @@ protected:
     motion_pub_ = peer_->create_publisher<M>("/motor/motion",
       rclcpp::QoS(1).best_effort());
     control_pub_ = peer_->create_publisher<C>("/motor/state",
-      rclcpp::QoS(1).reliable());
+      rclcpp::QoS(1).best_effort());
     stop_pub_ = peer_->create_publisher<std_msgs::msg::Empty>("/control/stop",
       rclcpp::QoS(1).reliable());
     command_sub_ = peer_->create_subscription<Q>("/motor/command",
@@ -922,6 +922,40 @@ TEST_F(MicroRosSystemTest, AtomicPositionLimitsAllowOverrideAndKeepCommandValida
             hardware_interface::return_type::ERROR);
 }
 
+TEST_F(MicroRosSystemTest, PositionLimitsCanBeUpdatedWhenOnlyEffortClaimed) {
+  auto system = initialized(info());
+  activate(*system, false);
+  auto client = std::make_shared<rclcpp::AsyncParametersClient>(
+    peer_, "micro_ros_system_micro_ros_system_test");
+  ASSERT_TRUE(client->wait_for_service(500ms));
+  const auto pump = [&](auto &future) {
+    const auto deadline = std::chrono::steady_clock::now() + 500ms;
+    while (future.wait_for(0ms) != std::future_status::ready &&
+           std::chrono::steady_clock::now() < deadline) {
+      publish_motion(); publish_control(1, true);
+      EXPECT_EQ(system->read(rclcpp::Time(0), rclcpp::Duration(10ms)),
+                hardware_interface::return_type::OK);
+      rclcpp::spin_some(peer_);
+      std::this_thread::sleep_for(2ms);
+    }
+    return future.wait_for(0ms) == std::future_status::ready;
+  };
+  ASSERT_EQ(system->perform_command_mode_switch(effort_interfaces(), {}),
+            hardware_interface::return_type::OK);
+  auto set_future = client->set_parameters_atomically({
+    rclcpp::Parameter("position_limit_names", std::vector<std::string>{"pitch"}),
+    rclcpp::Parameter("position_limit_bounds", std::vector<double>{-0.4, 0.4})});
+  ASSERT_TRUE(pump(set_future));
+  EXPECT_TRUE(set_future.get().successful);
+  arm(*system);
+  auto reject_future = client->set_parameters_atomically({
+    rclcpp::Parameter("position_limit_names", std::vector<std::string>{"pitch"}),
+    rclcpp::Parameter("position_limit_bounds", std::vector<double>{-0.5, 0.5})});
+  ASSERT_TRUE(pump(reject_future));
+  EXPECT_FALSE(reject_future.get().successful);
+  stop_writer(*system);
+}
+
 TEST_F(MicroRosSystemTest, JointCommandOutsideUrdfBoundsStopsWholeSnapshot) {
   auto system = initialized(info());
   activate(*system, false);
@@ -1574,6 +1608,274 @@ TEST_F(MicroRosSystemTest, TransientSoftStopWhileActiveDoesNotLatchError) {
   EXPECT_EQ(system->read(rclcpp::Time(0), rclcpp::Duration(10ms)),
             hardware_interface::return_type::OK);
   EXPECT_EQ(system->write(rclcpp::Time(0), rclcpp::Duration(10ms)),
+            hardware_interface::return_type::OK);
+  system->on_deactivate(rclcpp_lifecycle::State());
+}
+
+TEST_F(MicroRosSystemTest, EffortOnlyHoldsCoupledGroupPositionWhileDisabledTracksMeasured) {
+  auto system = initialized(effort_info());
+  activate(*system, true);
+  ASSERT_EQ(system->perform_command_mode_switch(effort_interfaces(), {}),
+            hardware_interface::return_type::OK);
+  auto interfaces = system->export_command_interfaces();
+  interfaces[2].set_value(0.2);
+  interfaces[5].set_value(-0.1);
+  ASSERT_EQ(system->write(rclcpp::Time(0), rclcpp::Duration(10ms)),
+            hardware_interface::return_type::OK);
+  spin_until_command(1);
+  const auto latched_targets = commands_.back().targets;
+  ASSERT_EQ(latched_targets.size(), 2U);
+
+  // Coupled group stays enabled: measured drift must not overwrite latched position targets.
+  {
+    auto motion = motion_message();
+    motion.states[0].position = 0.6f;
+    motion.states[1].position = -0.6f;
+    motion_pub_->publish(motion);
+  }
+  publish_control(1, true);
+  ASSERT_EQ(system->read(rclcpp::Time(0), rclcpp::Duration(10ms)),
+            hardware_interface::return_type::OK);
+  ASSERT_EQ(system->write(rclcpp::Time(0), rclcpp::Duration(10ms)),
+            hardware_interface::return_type::OK);
+  spin_until_command(2);
+  for (std::size_t i = 0; i < 2; ++i) {
+    EXPECT_FLOAT_EQ(commands_.back().targets[i].position, latched_targets[i].position);
+  }
+
+  // If motor 8 is disabled (policy_enabled=false), coupled hold tracks measured pose so re-enabling won't jump.
+  {
+    can_bridge_msgs::msg::MotorSystemState control;
+    control.header.stamp = ns_to_stamp(stamp());
+    control.schema_version = can_bridge_msgs::msg::MotorSystemState::SCHEMA_VERSION;
+    control.session_id = 1;
+    control.sequence = ++control_seq_;
+    control.clock_valid = true;
+    for (const uint16_t id : {8, 9}) {
+      can_bridge_msgs::msg::MotorControlState s;
+      s.motor_id = id;
+      s.online = true;
+      s.policy_enabled = (id == 9);
+      s.control_lifecycle = id == 9
+        ? can_bridge_msgs::msg::MotorControlState::LIFECYCLE_ACTIVE
+        : can_bridge_msgs::msg::MotorControlState::LIFECYCLE_INACTIVE;
+      s.execution_state = can_bridge_msgs::msg::MotorControlState::EXECUTION_IDLE;
+      control.control_states.push_back(s);
+    }
+    control_pub_->publish(control);
+  }
+  {
+    auto motion = motion_message();
+    motion.states[0].position = 0.5f;
+    motion.states[1].position = -0.5f;
+    motion_pub_->publish(motion);
+  }
+  ASSERT_EQ(system->read(rclcpp::Time(0), rclcpp::Duration(10ms)),
+            hardware_interface::return_type::OK);
+  ASSERT_EQ(system->write(rclcpp::Time(0), rclcpp::Duration(10ms)),
+            hardware_interface::return_type::OK);
+  spin_until_command(3);
+  ASSERT_EQ(commands_.back().targets.size(), 1U);
+  EXPECT_FLOAT_EQ(commands_.back().targets[0].position, -0.5f);
+
+  // Re-enabling both motors latches the updated 0.5 / -0.5 pose without jumping back to 0.2 / -0.2.
+  publish_control(1, true);
+  {
+    auto motion = motion_message();
+    motion.states[0].position = 0.55f;
+    motion.states[1].position = -0.55f;
+    motion_pub_->publish(motion);
+  }
+  ASSERT_EQ(system->read(rclcpp::Time(0), rclcpp::Duration(10ms)),
+            hardware_interface::return_type::OK);
+  ASSERT_EQ(system->write(rclcpp::Time(0), rclcpp::Duration(10ms)),
+            hardware_interface::return_type::OK);
+  spin_until_command(4);
+  ASSERT_EQ(commands_.back().targets.size(), 2U);
+  EXPECT_FLOAT_EQ(commands_.back().targets[0].position, 0.5f);
+  EXPECT_FLOAT_EQ(commands_.back().targets[1].position, -0.5f);
+  system->on_deactivate(rclcpp_lifecycle::State());
+}
+
+TEST_F(MicroRosSystemTest, EffortOnlyHoldsGravityExcludedDirectMotorWhileEnabled) {
+  std::filesystem::remove(root_ / "transmissions.yaml");
+  std::ofstream(root_ / "driver.yaml") <<
+    "motor_hardware:\n"
+    "  gravity_excluded_motor_ids: [8]\n"
+    "  motors:\n"
+    "    a: {id: 8, joint: yaw}\n"
+    "    b: {id: 9, joint: pitch}\n";
+  auto system = initialized(effort_info());
+  activate(*system, true);
+  ASSERT_EQ(system->perform_command_mode_switch(effort_interfaces(), {}),
+            hardware_interface::return_type::OK);
+  auto interfaces = system->export_command_interfaces();
+  interfaces[2].set_value(0.25);
+  interfaces[5].set_value(-0.15);
+  ASSERT_EQ(system->write(rclcpp::Time(0), rclcpp::Duration(10ms)),
+            hardware_interface::return_type::OK);
+  spin_until_command(1);
+  const auto latched_targets = commands_.back().targets;
+  ASSERT_EQ(latched_targets.size(), 2U);
+
+  // Motor 8 (excluded) holds latched position while motor 9 (compensated) tracks measured drift.
+  {
+    auto motion = motion_message();
+    motion.states[0].position = 0.6f;
+    motion.states[1].position = -0.6f;
+    motion_pub_->publish(motion);
+  }
+  publish_control(1, true);
+  ASSERT_EQ(system->read(rclcpp::Time(0), rclcpp::Duration(10ms)),
+            hardware_interface::return_type::OK);
+  ASSERT_EQ(system->write(rclcpp::Time(0), rclcpp::Duration(10ms)),
+            hardware_interface::return_type::OK);
+  spin_until_command(2);
+  ASSERT_EQ(commands_.back().targets.size(), 2U);
+  EXPECT_FLOAT_EQ(commands_.back().targets[0].position, latched_targets[0].position);
+  EXPECT_FLOAT_EQ(commands_.back().targets[1].position, -0.6f);
+
+  // When motor 8 is disabled (policy_enabled=false), it tracks measured pose so re-enabling won't jump.
+  {
+    can_bridge_msgs::msg::MotorSystemState control;
+    control.header.stamp = ns_to_stamp(stamp());
+    control.schema_version = can_bridge_msgs::msg::MotorSystemState::SCHEMA_VERSION;
+    control.session_id = 1;
+    control.sequence = ++control_seq_;
+    control.clock_valid = true;
+    for (const uint16_t id : {8, 9}) {
+      can_bridge_msgs::msg::MotorControlState s;
+      s.motor_id = id;
+      s.online = true;
+      s.policy_enabled = (id == 9);
+      s.control_lifecycle = id == 9
+        ? can_bridge_msgs::msg::MotorControlState::LIFECYCLE_ACTIVE
+        : can_bridge_msgs::msg::MotorControlState::LIFECYCLE_INACTIVE;
+      s.execution_state = can_bridge_msgs::msg::MotorControlState::EXECUTION_COMMAND;
+      s.motion_enabled = true;
+      s.state_age_ms = 0;
+      s.policy_generation = 1;
+      control.control_states.push_back(s);
+    }
+    control_pub_->publish(control);
+  }
+  {
+    auto motion = motion_message();
+    motion.states[0].position = 0.5f;
+    motion.states[1].position = -0.5f;
+    motion_pub_->publish(motion);
+  }
+  ASSERT_EQ(system->read(rclcpp::Time(0), rclcpp::Duration(10ms)),
+            hardware_interface::return_type::OK);
+  ASSERT_EQ(system->write(rclcpp::Time(0), rclcpp::Duration(10ms)),
+            hardware_interface::return_type::OK);
+  spin_until_command(3);
+  ASSERT_EQ(commands_.back().targets.size(), 1U);
+  EXPECT_FLOAT_EQ(commands_.back().targets[0].position, -0.5f);
+
+  publish_control(1, true);
+  {
+    auto motion = motion_message();
+    motion.states[0].position = 0.55f;
+    motion.states[1].position = -0.55f;
+    motion_pub_->publish(motion);
+  }
+  ASSERT_EQ(system->read(rclcpp::Time(0), rclcpp::Duration(10ms)),
+            hardware_interface::return_type::OK);
+  ASSERT_EQ(system->write(rclcpp::Time(0), rclcpp::Duration(10ms)),
+            hardware_interface::return_type::OK);
+  spin_until_command(4);
+  ASSERT_EQ(commands_.back().targets.size(), 2U);
+  EXPECT_FLOAT_EQ(commands_.back().targets[0].position, 0.5f);
+  EXPECT_FLOAT_EQ(commands_.back().targets[1].position, -0.55f);
+  system->on_deactivate(rclcpp_lifecycle::State());
+}
+
+TEST_F(MicroRosSystemTest, IdleUnsolvableCoupledGroupPreservesOtherJointsAndGatesWriter) {
+  std::filesystem::copy_file(
+    std::filesystem::path(__FILE__).parent_path() / "fixtures/spatial_transmissions.yaml",
+    root_ / "transmissions.yaml",
+    std::filesystem::copy_options::overwrite_existing);
+  std::ofstream(root_ / "driver.yaml") <<
+    "motor_hardware:\n"
+    "  transmissions_file: transmissions.yaml\n"
+    "  motors:\n"
+    "    a: {id: 8, joint: legacy_a}\n"
+    "    b: {id: 9, joint: legacy_b}\n"
+    "    c: {id: 1, joint: direct_yaw}\n";
+  auto hw_info = info({"pitch", "yaw", "direct_yaw"});
+  auto system = initialized(hw_info);
+  auto states = system->export_state_interfaces();
+  auto state_of = [&](const std::string &name) {
+    for (const auto &s : states) {
+      if (s.get_name() == name) return s.get_value();
+    }
+    ADD_FAILURE() << "missing state interface " << name;
+    return std::numeric_limits<double>::quiet_NaN();
+  };
+
+  auto publish_3 = [&](float b_pos, float c_pos) {
+    M msg;
+    msg.header.stamp = ns_to_stamp(stamp());
+    msg.seq = ++motion_seq_;
+    for (const auto &[id, pos] : std::vector<std::pair<uint16_t, float>>{{8, 0.0f}, {9, b_pos}, {1, c_pos}}) {
+      can_bridge_msgs::msg::MotorMotionStateTarget st;
+      st.motor_id = id;
+      st.position = pos;
+      st.velocity = 0.0f;
+      st.effort = 0.0f;
+      st.state_age_ms = 0U;
+      st.target_source = can_bridge_msgs::msg::MotorMotionStateTarget::TARGET_SOURCE_SNAPSHOT;
+      msg.states.push_back(st);
+    }
+    motion_pub_->publish(msg);
+  };
+
+  auto publish_ctrl_3 = [&]() {
+    auto ctrl = control_message(1, false);
+    auto extra = ctrl.control_states.front();
+    extra.motor_id = 1;
+    ctrl.control_states.push_back(extra);
+    control_pub_->publish(ctrl);
+  };
+
+  std::atomic<bool> stop{false};
+  std::thread pub([&] {
+    while (!stop.load()) {
+      publish_ctrl_3();
+      publish_3(-2.5f, 0.4f);
+      std::this_thread::sleep_for(5ms);
+    }
+  });
+  const auto act_res = system->on_activate(rclcpp_lifecycle::State());
+  stop.store(true);
+  pub.join();
+  ASSERT_EQ(act_res, CallbackReturn::SUCCESS);
+
+  publish_ctrl_3();
+  publish_3(-2.5f, 0.4f);
+  std::this_thread::sleep_for(5ms);
+  ASSERT_EQ(system->read(rclcpp::Time(0), rclcpp::Duration(10ms)),
+            hardware_interface::return_type::OK);
+  EXPECT_NEAR(state_of("direct_yaw/position"), 0.4, 1e-5);
+  EXPECT_TRUE(std::isnan(state_of("yaw/position")));
+  EXPECT_TRUE(std::isnan(state_of("pitch/position")));
+
+  const std::vector<std::string> all_cmd{
+    "pitch/position", "pitch/velocity", "yaw/position", "yaw/velocity",
+    "direct_yaw/position", "direct_yaw/velocity"};
+  EXPECT_EQ(system->perform_command_mode_switch(all_cmd, {}),
+            hardware_interface::return_type::ERROR);
+
+  publish_ctrl_3();
+  publish_3(0.0f, 0.45f);
+  std::this_thread::sleep_for(5ms);
+  ASSERT_EQ(system->read(rclcpp::Time(0), rclcpp::Duration(10ms)),
+            hardware_interface::return_type::OK);
+  EXPECT_NEAR(state_of("direct_yaw/position"), 0.45, 1e-5);
+  EXPECT_NEAR(state_of("yaw/position"), 0.0, 1e-5);
+  EXPECT_NEAR(state_of("pitch/position"), 0.0, 1e-5);
+  EXPECT_EQ(system->perform_command_mode_switch(all_cmd, {}),
             hardware_interface::return_type::OK);
   system->on_deactivate(rclcpp_lifecycle::State());
 }

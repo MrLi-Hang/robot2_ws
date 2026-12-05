@@ -50,6 +50,16 @@ def test_real_model_and_joint_limits_reach_topic_hardware(model):
     assert joint.findtext('command_interface[@name="effort"]/param[@name="max"]') == '10.0'
 
 
+def test_hardware_description_applies_persisted_joint_limits_overrides(model):
+    driver, urdf = model
+    text, _ = module().hardware_description(
+        str(driver), str(urdf), joint_limits_overrides={'shoulder': (-0.3, 0.4)})
+    control = ET.fromstring(text).find('ros2_control')
+    joint = control.find('joint[@name="shoulder"]')
+    assert joint.findtext('command_interface[@name="position"]/param[@name="min"]') == '-0.3'
+    assert joint.findtext('command_interface[@name="position"]/param[@name="max"]') == '0.4'
+
+
 @pytest.mark.parametrize('change', ['missing_joint', 'missing_limit', 'invalid_velocity', 'mimic'])
 def test_ambiguous_or_invalid_model_is_rejected(model, change):
     driver, urdf = model
@@ -141,3 +151,65 @@ def test_gravity_urdf_uses_sibling_physical_urdf_for_hil_outputs(tmp_path):
         ignored_gravity_joints=['waist_flange_plus_x'])
     assert params['/host_control/gravity_controller']['ros__parameters']['ignored_joints'] == [
         'waist_flange_plus_x']
+
+
+def test_coupled_gravity_joints_excludes_multi_joint_groups(tmp_path):
+    from motor_hardware_interface.helpers import coupled_gravity_joints, gravity_excluded_joints
+    driver = tmp_path / 'motors.yaml'
+    driver.write_text(
+        'motor_hardware:\n'
+        '  gravity_excluded_motor_ids: [3]\n'
+        '  motors:\n'
+        '    a: {id: 1}\n'
+        '    b: {id: 2}\n'
+        '    c: {id: 3, joint: elbow}\n'
+        '    d: {id: 4, joint: shoulder}\n')
+    (tmp_path / 'transmissions.yaml').write_text(
+        'transmissions:\n  wrist:\n'
+        '    plugin: transmission_interface/DifferentialTransmission\n'
+        '    actuators: [a, b]\n    joints: [yaw, pitch]\n')
+    assert coupled_gravity_joints(str(driver)) == ['yaw', 'pitch']
+    assert gravity_excluded_joints(str(driver)) == ['yaw', 'pitch', 'elbow']
+
+    driver.write_text('motor_hardware:\n  gravity_excluded_motor_ids: [0]\n  motors:\n    a: {id: 1, joint: yaw}\n')
+    with pytest.raises(ValueError, match='gravity_excluded_motor_ids'):
+        gravity_excluded_joints(str(driver))
+
+
+def test_default_gravity_joint_effort_gains_loads_filters_and_validates(tmp_path):
+    from motor_hardware_interface.helpers import default_gravity_joint_effort_gains
+    driver = tmp_path / 'motors.yaml'
+    driver.write_text(
+        'motor_hardware:\n'
+        '  gravity_joint_effort_gains:\n'
+        '    shoulder: 0.4\n'
+        '    elbow: 0.5\n'
+        '  motors:\n'
+        '    a: {id: 1, joint: shoulder}\n'
+        '    b: {id: 2, joint: elbow}\n')
+    urdf = tmp_path / 'robot.urdf'
+    urdf.write_text(
+        '<robot name="test"><link name="base"/>'
+        '<joint name="shoulder" type="revolute"><limit lower="-1" upper="1" velocity="2" effort="10"/></joint>'
+        '<joint name="elbow" type="revolute"><limit lower="-1" upper="1" velocity="2" effort="10"/></joint>'
+        '</robot>')
+    assert default_gravity_joint_effort_gains(str(driver), ['shoulder']) == {'shoulder': 0.4}
+    gains = default_gravity_joint_effort_gains(str(driver), ['shoulder', 'elbow'])
+    assert gains == {'shoulder': 0.4, 'elbow': 0.5}
+    params = module().controller_parameters(['shoulder', 'elbow'], str(urdf), joint_effort_gains=gains)
+    assert params['/host_control/gravity_controller']['ros__parameters']['joint_effort_gains'] == {
+        'shoulder': 0.4, 'elbow': 0.5}
+
+    driver.write_text(
+        'motor_hardware:\n'
+        '  gravity_joint_effort_gains: {unknown: 0.4}\n'
+        '  motors:\n    a: {id: 1, joint: shoulder}\n')
+    with pytest.raises(ValueError, match='unknown joint'):
+        default_gravity_joint_effort_gains(str(driver), ['shoulder'])
+
+    driver.write_text(
+        'motor_hardware:\n'
+        '  gravity_joint_effort_gains: {shoulder: 2.5}\n'
+        '  motors:\n    a: {id: 1, joint: shoulder}\n')
+    with pytest.raises(ValueError, match=r'\[0, 2\]'):
+        default_gravity_joint_effort_gains(str(driver), ['shoulder'])

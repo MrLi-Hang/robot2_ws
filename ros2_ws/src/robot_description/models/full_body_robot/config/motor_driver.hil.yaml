@@ -1,6 +1,45 @@
 # 仅供隔离总线 HIL；型号取自 CAD，输入轴取自 MJCF，不用于真机。
 motor_hardware:
   motor_specs_file: ../../../config/motor.yaml
+  gravity_excluded_motor_ids:
+  - 1
+  - 2
+  - 3
+  - 4
+  - 5
+  - 6
+  - 7
+  - 13
+  - 14
+  - 15
+  - 16
+  - 22
+  - 23
+  gravity_joint_effort_gains:
+    left_shoulder_pitch: 0.4
+    left_shoulder_roll: 0.4
+    left_shoulder_yaw: 0.4
+    left_elbow_pitch: 0.4
+    left_forearm_yaw: 0.4
+    right_shoulder_pitch: 0.4
+    right_shoulder_roll: 0.4
+    right_shoulder_yaw: 0.4
+    right_elbow_pitch: 0.4
+    right_forearm_yaw: 0.4
+    left_hip_pitch: 0.5
+    left_hip_roll: 0.5
+    left_hip_yaw: 0.5
+    left_knee_pitch: 0.5
+    left_shank_yaw: 0.5
+    left_ankle_pitch: 0.5
+    left_ankle_roll: 0.5
+    right_hip_pitch: 0.5
+    right_hip_roll: 0.5
+    right_hip_yaw: 0.5
+    right_knee_pitch: 0.5
+    right_shank_yaw: 0.5
+    right_ankle_pitch: 0.5
+    right_ankle_roll: 0.5
   buses:
     arm:
       transport: socketcan
@@ -48,7 +87,7 @@ motor_hardware:
         kd: 2.0
     motor_06:
       id: 6
-      joint: left_scapula_yaw
+      joint: left_shoulder_flange_linkage
       type: cerb_r48_101
       bus: arm
       command:
@@ -56,7 +95,7 @@ motor_hardware:
         kd: 1.0
     motor_07:
       id: 7
-      joint: left_shoulder_flange_linkage
+      joint: left_scapula_yaw
       type: cerb_r48_101
       bus: arm
       command:
@@ -120,7 +159,7 @@ motor_hardware:
         kd: 1.0
     motor_15:
       id: 15
-      joint: right_scapula_yaw
+      joint: right_shoulder_flange_linkage
       type: cerb_r48_101
       bus: arm
       command:
@@ -128,7 +167,7 @@ motor_hardware:
         kd: 1.0
     motor_16:
       id: 16
-      joint: right_shoulder_flange_linkage
+      joint: right_scapula_yaw
       type: cerb_r48_101
       bus: arm
       command:

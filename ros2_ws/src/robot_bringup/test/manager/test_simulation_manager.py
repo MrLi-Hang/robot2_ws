@@ -39,8 +39,8 @@ def _exec_start(systemd: FakeSystemd) -> list[str]:
 
 
 def _manager(systemd: FakeSystemd,
-             models: tuple[str, ...] = ('half_body_robot',),
-             mujoco_models: tuple[str, ...] = ('half_body_robot',),
+             models: tuple[str, ...] = ('full_body_robot',),
+             mujoco_models: tuple[str, ...] = ('full_body_robot',),
              ) -> SimulationProcessManager:
     return SimulationProcessManager(
         can_provider=lambda: [],
@@ -56,7 +56,7 @@ def _request(**overrides: Any) -> dict[str, Any]:
         'backend': 'gazebo',
         'transport': 'vcan',
         'controller_mode': 'external',
-        'model': 'half_body_robot',
+        'model': 'full_body_robot',
         'vcan_interface': 'robot_vcan0',
     }
     request.update(overrides)
@@ -64,13 +64,13 @@ def _request(**overrides: Any) -> dict[str, Any]:
 
 
 def test_options_report_both_model_lists() -> None:
-    manager = _manager(_systemd(), models=('half_body_robot', 'other'),
-                       mujoco_models=('half_body_robot', 'standalone'))
+    manager = _manager(_systemd(), models=('full_body_robot', 'other'),
+                       mujoco_models=('full_body_robot', 'standalone'))
 
     options = manager.options()
 
-    assert options['models'] == ['half_body_robot', 'other']
-    assert options['mujoco_models'] == ['half_body_robot', 'standalone']
+    assert options['models'] == ['full_body_robot', 'other']
+    assert options['mujoco_models'] == ['full_body_robot', 'standalone']
 
 
 def test_viewer_keeps_external_preview_when_hil_topology_exists():
@@ -115,8 +115,8 @@ def test_start_rejects_unknown_backend_without_spawning(backend: Any) -> None:
 
 def test_start_rejects_mujoco_backend_for_model_without_mjcf() -> None:
     systemd = _systemd()
-    manager = _manager(systemd, models=('half_body_robot', 'gazebo_only'),
-                       mujoco_models=('half_body_robot',))
+    manager = _manager(systemd, models=('full_body_robot', 'gazebo_only'),
+                       mujoco_models=('full_body_robot',))
 
     with pytest.raises(ValueError, match='MuJoCo'):
         manager.start(_request(backend='mujoco', model='gazebo_only'))
@@ -186,7 +186,7 @@ def test_start_passes_backend_and_endpoint_to_launch() -> None:
         'backend:=mujoco',
         'transport:=vcan',
         'controller_mode:=external',
-        'model:=half_body_robot',
+        'model:=full_body_robot',
         'vcan_interface:=robot_vcan0',
     ]
 
@@ -299,13 +299,13 @@ def test_failed_unit_reports_the_exit_code_and_keeps_the_config() -> None:
     """非零退出的 unit 留得住（干净退出的会被卸载，那两种在 `UnitState` 里已分开）。"""
     systemd = FakeSystemd({UNIT_SIMULATION: {
         'LoadState': 'loaded', 'ActiveState': 'failed', 'SubState': 'failed',
-        'ExecMainStatus': '1', 'Environment': 'BENCH_SIM_MODEL=half_body_robot'}})
+        'ExecMainStatus': '1', 'Environment': 'BENCH_SIM_MODEL=full_body_robot'}})
 
     status = _manager(systemd).status()
 
     assert status['state'] == 'failed'
     assert status['returncode'] == 1
-    assert status['config'] == {'model': 'half_body_robot'}
+    assert status['config'] == {'model': 'full_body_robot'}
 
 
 # --- 模型枚举（root 可配置）--------------------------------------------------
@@ -349,7 +349,7 @@ def _firmware_manager(systemd: FakeSystemd) -> SimulationProcessManager:
     return SimulationProcessManager(
         can_provider=lambda: [{'name': 'can0', 'up': True, 'label': 'can0'}],
         serial_provider=lambda: [],
-        model_provider=lambda: ['half_body_robot'],
+        model_provider=lambda: ['full_body_robot'],
         mujoco_model_provider=lambda: [],
         systemd=SystemdUnits(runner=systemd),
     )
@@ -390,7 +390,7 @@ def test_service_message_clears_validation_on_a_physical_bus() -> None:
 
     manager.start(_simulation_request(_start_simulation_message(
         backend='gazebo', transport='socketcan', controller_mode='firmware',
-        model='half_body_robot', sim_interface='can0',
+        model='full_body_robot', sim_interface='can0',
         physical_bus_isolated=True)))
 
     assert _creations(systemd), '确认位传到了却仍被拒——物理总线上的仿真起不来'
@@ -405,7 +405,7 @@ def test_service_message_without_confirmation_is_rejected() -> None:
     with pytest.raises(ValueError, match='no real motor load'):
         manager.start(_simulation_request(_start_simulation_message(
             backend='gazebo', transport='socketcan', controller_mode='firmware',
-            model='half_body_robot', sim_interface='can0')))
+            model='full_body_robot', sim_interface='can0')))
 
     assert not _creations(systemd), '被拒了却起了 unit'
 
@@ -414,7 +414,7 @@ def test_firmware_multichannel_configuration_survives_manager_restart():
     import json
     systemd = _systemd()
     manager = SimulationProcessManager(can_provider=lambda: [], serial_provider=lambda: [],
-        model_provider=lambda: ['half_body_robot'], mujoco_model_provider=lambda: ['half_body_robot'],
+        model_provider=lambda: ['full_body_robot'], mujoco_model_provider=lambda: ['full_body_robot'],
         usbcanfd_provider=lambda: [{'index': 0, 'accessible': True}],
         systemd=SystemdUnits(runner=systemd))
     rows = [{'bus': 0, 'transport': 'usbcanfd', 'device': 0, 'channel': 0, 'ids': '*'}]

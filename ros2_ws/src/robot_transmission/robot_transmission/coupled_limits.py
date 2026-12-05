@@ -54,8 +54,11 @@ class CoupledLimits:
             blocked_right = np.flatnonzero(~valid[right + 1:])
             start = int(blocked_left[-1] + 1) if len(blocked_left) else 0
             end = int(right + blocked_right[0]) if len(blocked_right) else len(valid) - 1
-            bounds[joint] = (max(limits[joint][0], float(lower[axis] + start * step)),
-                             min(limits[joint][1], float(lower[axis] + end * step)))
+            lo = max(limits[joint][0], float(lower[axis] + start * step))
+            hi = min(limits[joint][1], float(lower[axis] + end * step))
+            if lo > hi:
+                raise ValueError(f"{joint} 当前姿态下耦合范围与用户软限位无交集，已锁定")
+            bounds[joint] = (lo, hi)
         return bounds
 
     def active_limits(self, limits, targets, *, groups=None):
@@ -64,10 +67,11 @@ class CoupledLimits:
             bounds.update(self._group_bounds(self.groups[name], limits, targets))
         return bounds
 
-    def project_step(self, limits, previous, requested, max_step):
+    def project_step(self, limits, previous, requested, max_step, *, groups=None):
         """Keep the full frame-to-frame rectangle inside the coupled workspace."""
         result = dict(requested)
-        for group in self.groups.values():
+        for name in (self.groups if groups is None else groups):
+            group = self.groups[name]
             joints = group[0]
             candidates = []
             for order in (joints, joints[::-1]):
@@ -82,5 +86,5 @@ class CoupledLimits:
             selected = min(candidates, key=lambda candidate: sum(
                 (candidate[joint] - requested[joint])**2 for joint in joints))
             result.update({joint: selected[joint] for joint in joints})
-        self.validate(result)
+        self.validate(result, groups=groups)
         return result

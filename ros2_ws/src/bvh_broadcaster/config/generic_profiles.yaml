@@ -710,18 +710,33 @@ profiles:
     left_shank_yaw: LeftLowerLeg
     left_ankle_roll: LeftFoot
   assembly: complete_robot_combine weighed 27.2kg model
-- urdf_sha256: bd36108fe1720c3da47a0e3e3509bebd1e58003c640fbbfcac988c1390c4eda9
-  source_root: Spine
+- urdf_sha256: 71da9e60067a729c449491104041096d621f1f8a1d4e0ca52652c7d819b6953d
+  source_root: Spine3
   source_to_robot: *id006
-  targets: *id007
+  targets: &id008
+    pelvis_pitch: Hips
+    right_scapula_roll: RightShoulder
+    right_shoulder_yaw: RightUpperArm
+    right_forearm_yaw: RightLowerArm
+    right_wrist_roll: RightHand
+    left_scapula_roll: LeftShoulder
+    left_shoulder_yaw: LeftUpperArm
+    left_forearm_yaw: LeftLowerArm
+    left_wrist_roll: LeftHand
+    right_hip_yaw: RightUpperLeg
+    right_shank_yaw: RightLowerLeg
+    right_ankle_roll: RightFoot
+    left_hip_yaw: LeftUpperLeg
+    left_shank_yaw: LeftLowerLeg
+    left_ankle_roll: LeftFoot
   assembly: complete_robot_combine weighed 27.2kg model
-- urdf_sha256: 18e5cfbaa5800bd704ab28fa08fefc2aabe035a0929baecb39930a7a10fa2fed
-  source_root: Spine
+- urdf_sha256: 8370503dfcab973b68071dd157a07d39fbf68004a59c457c9286972ca86a1ad8
+  source_root: Spine3
   source_to_robot: *id006
-  targets: *id007
+  targets: *id008
   assembly: complete_robot_combine weighed 27.2kg model
-- urdf_sha256: 001a72ab7a8259755843023084e0bc98267cfd2a3ac5124237eb7ffb15d78ea7
-  source_root: Spine
+- urdf_sha256: 88d47d9a3e4e9e36d52ae962bd27c19eb260079a29026e2cfa179e62d239690a
+  source_root: Spine3
   source_to_robot: *id006
-  targets: *id007
+  targets: *id008
   assembly: complete_robot_combine weighed 27.2kg model

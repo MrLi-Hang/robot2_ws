@@ -187,6 +187,28 @@ CallbackReturn GravityCompensationController::on_configure(const rclcpp_lifecycl
     if (get_node()->has_parameter(kJointEffortGainsName)) {
       throw std::invalid_argument("joint_effort_gains must specify per-joint gains");
     }
+    for (const auto &[override_name, _] :
+         get_node()->get_node_parameters_interface()->get_parameter_overrides()) {
+      if (override_name == kJointEffortGainsName) {
+        throw std::invalid_argument("joint_effort_gains must specify per-joint gains");
+      }
+      if (has_prefix(override_name, kJointEffortGainsPrefix)) {
+        const std::string joint = override_name.substr(
+          std::char_traits<char>::length(kJointEffortGainsPrefix));
+        if (joint.empty()) {
+          throw std::invalid_argument("joint_effort_gains joint name must not be empty");
+        }
+        if (local_joint_indices.find(joint) == local_joint_indices.end()) {
+          throw std::invalid_argument("unknown joint in joint_effort_gains: " + joint);
+        }
+      }
+    }
+    for (const auto &joint : local_joints) {
+      const std::string param_name = std::string(kJointEffortGainsPrefix) + joint;
+      if (!get_node()->has_parameter(param_name)) {
+        get_node()->declare_parameter<double>(param_name, kJointGainInherit);
+      }
+    }
     const auto listed = get_node()->list_parameters({kJointEffortGainsName}, 0);
     const auto joint_gain_params = get_node()->get_parameters(listed.names);
     for (const auto &param : joint_gain_params) {
@@ -241,11 +263,6 @@ CallbackReturn GravityCompensationController::on_configure(const rclcpp_lifecycl
         if (non_scalar_set.count(desc)) {
           joint_ok = false;
           record_error(skipped_errors, reported_skipped, "unsupported model joint: " + desc);
-        } else if ((!local_joint_indices.count(desc) || ignored_set.count(desc)) &&
-                   !assumed_zero_set.count(desc)) {
-          joint_ok = false;
-          record_error(skipped_errors, reported_skipped,
-                       "missing descendant joint of " + name + ": " + desc);
         }
       }
       for (const auto &anc : local_model->ancestor_joint_names(name)) {
@@ -270,12 +287,6 @@ CallbackReturn GravityCompensationController::on_configure(const rclcpp_lifecycl
     }
     if (parameters.enabled && !local_model_error.empty()) {
       throw std::invalid_argument(local_model_error);
-    }
-    for (const auto &joint : local_joints) {
-      const std::string param_name = std::string(kJointEffortGainsPrefix) + joint;
-      if (!get_node()->has_parameter(param_name)) {
-        get_node()->declare_parameter<double>(param_name, kJointGainInherit);
-      }
     }
     {
       const std::lock_guard<std::mutex> lock(configuration_mutex_);

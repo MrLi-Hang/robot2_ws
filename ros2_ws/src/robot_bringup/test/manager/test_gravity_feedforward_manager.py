@@ -189,11 +189,21 @@ def test_stop_waits_for_controller_readback_not_the_response(models):
     assert manager.status()['pending'] is None
 
 
-def test_gain_requires_running_controller(models):
-    manager, writer, _ = _manager(models)
-    with pytest.raises(RuntimeError, match='not running'):
-        manager.set_gain(0.4)
-    assert not writer.calls
+def test_gain_can_be_preset_before_enable_when_status_is_fresh(models):
+    manager, writer, now = _manager(models)
+    result = manager.set_gain(0.4)
+    assert writer.calls == [{'effort_gain': 0.4}]
+    assert result['pending'] == 'gain'
+    assert result['state'] == 'stopped'
+    writer.reply()
+    manager.observe(_control(gravity_enabled=False, effort_gain=0.4))
+    assert manager.status()['pending'] is None
+    assert manager.status()['config']['effort_gain'] == 0.4
+
+    now[0] += CONTROL_STATUS_TIMEOUT_S + 0.01
+    with pytest.raises(RuntimeError, match='stale'):
+        manager.set_gain(0.5)
+    assert len(writer.calls) == 1
 
 
 def test_gain_is_not_cached_from_intent_or_successful_response(models):
@@ -335,6 +345,7 @@ def test_start_validates_urdf_descendant_closure_when_urdf_exists(tmp_path):
     m5: {id: 5, joint: left_knee}
     m6: {id: 6, joint: right_hip}
     m7: {id: 7, joint: right_knee}
+    m8: {id: 8, joint: head_aux}
 ''')
     (urdf_dir / f'{_MODEL}.urdf').write_text('''<robot name="arm">
   <link name="base"/>
@@ -352,20 +363,22 @@ def test_start_validates_urdf_descendant_closure_when_urdf_exists(tmp_path):
   <link name="rt"/>
   <joint name="right_knee" type="revolute"><parent link="rt"/><child link="rs"/></joint>
   <link name="rs"/>
+  <joint name="head_aux" type="continuous"><parent link="base"/><child link="hd"/></joint>
+  <link name="hd"/>
 </robot>''')
 
-    for valid in (['left_shoulder', 'left_elbow'], ['left_hip', 'left_knee'], ['waist', 'left_hip', 'left_knee']):
+    for valid in (['left_shoulder'], ['left_shoulder', 'left_elbow'], ['left_hip', 'left_knee'], ['waist', 'left_hip', 'left_knee']):
         writer = Writer()
         manager = GravityFeedforwardManager(tmp_path, writer, clock=lambda: 100.0)
         manager.observe(_control(joint_names=valid))
         manager.start(_request())
         assert writer.calls == [{'enabled': True, 'effort_gain': 0.6}]
 
-    for invalid in (['left_shoulder'],):
+    for invalid in (['head_aux'],):
         writer = Writer()
         manager = GravityFeedforwardManager(tmp_path, writer, clock=lambda: 100.0)
         manager.observe(_control(joint_names=invalid))
-        with pytest.raises(ValueError, match='下游关节'):
+        with pytest.raises(ValueError, match='不支持重力补偿'):
             manager.start(_request())
         assert not writer.calls
 
@@ -415,5 +428,38 @@ def test_start_accepts_proximal_joints_when_distal_group_is_disabled(tmp_path):
     writer = Writer()
     manager = GravityFeedforwardManager(tmp_path, writer, clock=lambda: 100.0)
     manager.observe(_control(joint_names=['right_shoulder']))
+    manager.start(_request())
+    assert writer.calls == [{'enabled': True, 'effort_gain': 0.6}]
+
+
+def test_start_rejects_only_gravity_excluded_motor_and_allows_mixed_subset(tmp_path):
+    config = tmp_path / _MODEL / 'config'
+    urdf_dir = tmp_path / _MODEL / 'urdf'
+    config.mkdir(parents=True)
+    urdf_dir.mkdir(parents=True)
+    (config / 'motor_driver.yaml').write_text('''motor_hardware:
+  gravity_excluded_motor_ids: [1]
+  motors:
+    m1: {id: 1, joint: waist_yaw}
+    m2: {id: 2, joint: right_shoulder}
+''')
+    (urdf_dir / f'{_MODEL}.urdf').write_text('''<robot name="arm">
+  <link name="base"/>
+  <joint name="waist_yaw" type="revolute"><parent link="base"/><child link="torso"/></joint>
+  <link name="torso"/>
+  <joint name="right_shoulder" type="revolute"><parent link="torso"/><child link="ua"/></joint>
+  <link name="ua"/>
+</robot>''')
+
+    writer = Writer()
+    manager = GravityFeedforwardManager(tmp_path, writer, clock=lambda: 100.0)
+    manager.observe(_control(joint_names=['waist_yaw']))
+    with pytest.raises(ValueError, match='不满足重力补偿条件'):
+        manager.start(_request())
+    assert not writer.calls
+
+    writer = Writer()
+    manager = GravityFeedforwardManager(tmp_path, writer, clock=lambda: 100.0)
+    manager.observe(_control(joint_names=['waist_yaw', 'right_shoulder']))
     manager.start(_request())
     assert writer.calls == [{'enabled': True, 'effort_gain': 0.6}]

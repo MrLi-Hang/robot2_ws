@@ -7,7 +7,7 @@ transmissions:
     joints:
     - waist_yaw
     actuator_reduction:
-    - -1
+    - 1
     joint_reduction:
     - 1
     joint_offset:
@@ -19,7 +19,7 @@ transmissions:
     joints:
     - waist_flange_plus_x
     actuator_reduction:
-    - -1
+    - 1
     joint_reduction:
     - 1
     joint_offset:
@@ -31,7 +31,7 @@ transmissions:
     joints:
     - waist_flange_minus_x
     actuator_reduction:
-    - 1
+    - -1
     joint_reduction:
     - 1
     joint_offset:
@@ -43,7 +43,7 @@ transmissions:
     joints:
     - hips_flange_plus_x
     actuator_reduction:
-    - -1
+    - 1
     joint_reduction:
     - 1
     joint_offset:
@@ -55,7 +55,7 @@ transmissions:
     joints:
     - hips_flange_minus_x
     actuator_reduction:
-    - -1
+    - 1
     joint_reduction:
     - 1
     joint_offset:
@@ -65,7 +65,7 @@ transmissions:
     actuators:
     - motor_06
     joints:
-    - left_scapula_yaw
+    - left_shoulder_flange_linkage
     actuator_reduction:
     - -1
     joint_reduction:
@@ -77,9 +77,9 @@ transmissions:
     actuators:
     - motor_07
     joints:
-    - left_shoulder_flange_linkage
+    - left_scapula_yaw
     actuator_reduction:
-    - -1
+    - 1
     joint_reduction:
     - 1
     joint_offset:
@@ -91,7 +91,7 @@ transmissions:
     joints:
     - left_shoulder_pitch
     actuator_reduction:
-    - -1
+    - 1
     joint_reduction:
     - 1
     joint_offset:
@@ -115,7 +115,7 @@ transmissions:
     joints:
     - left_shoulder_yaw
     actuator_reduction:
-    - 1
+    - -1
     joint_reduction:
     - 1
     joint_offset:
@@ -127,7 +127,7 @@ transmissions:
     joints:
     - left_elbow_pitch
     actuator_reduction:
-    - 1
+    - -1
     joint_reduction:
     - 1
     joint_offset:
@@ -139,7 +139,7 @@ transmissions:
     joints:
     - left_forearm_yaw
     actuator_reduction:
-    - 1
+    - -1
     joint_reduction:
     - 1
     joint_offset:
@@ -151,7 +151,7 @@ transmissions:
     joints:
     - left_wrist_flange_proximal
     actuator_reduction:
-    - -1
+    - 1
     joint_reduction:
     - 1
     joint_offset:
@@ -163,7 +163,7 @@ transmissions:
     joints:
     - left_wrist_flange_distal
     actuator_reduction:
-    - 1
+    - -1
     joint_reduction:
     - 1
     joint_offset:
@@ -173,9 +173,9 @@ transmissions:
     actuators:
     - motor_15
     joints:
-    - right_scapula_yaw
+    - right_shoulder_flange_linkage
     actuator_reduction:
-    - -1
+    - 1
     joint_reduction:
     - 1
     joint_offset:
@@ -185,7 +185,7 @@ transmissions:
     actuators:
     - motor_16
     joints:
-    - right_shoulder_flange_linkage
+    - right_scapula_yaw
     actuator_reduction:
     - 1
     joint_reduction:
@@ -199,7 +199,7 @@ transmissions:
     joints:
     - right_shoulder_pitch
     actuator_reduction:
-    - 1
+    - -1
     joint_reduction:
     - 1
     joint_offset:
@@ -223,7 +223,7 @@ transmissions:
     joints:
     - right_shoulder_yaw
     actuator_reduction:
-    - 1
+    - -1
     joint_reduction:
     - 1
     joint_offset:
@@ -235,7 +235,7 @@ transmissions:
     joints:
     - right_elbow_pitch
     actuator_reduction:
-    - -1
+    - 1
     joint_reduction:
     - 1
     joint_offset:
@@ -247,7 +247,7 @@ transmissions:
     joints:
     - right_forearm_yaw
     actuator_reduction:
-    - 1
+    - -1
     joint_reduction:
     - 1
     joint_offset:
@@ -259,7 +259,7 @@ transmissions:
     joints:
     - right_wrist_flange_proximal
     actuator_reduction:
-    - 1
+    - -1
     joint_reduction:
     - 1
     joint_offset:
@@ -271,7 +271,7 @@ transmissions:
     joints:
     - right_wrist_flange_distal
     actuator_reduction:
-    - -1
+    - 1
     joint_reduction:
     - 1
     joint_offset:
@@ -283,7 +283,7 @@ transmissions:
     joints:
     - left_hip_pitch
     actuator_reduction:
-    - -1
+    - 1
     joint_reduction:
     - 1
     joint_offset:
@@ -295,7 +295,7 @@ transmissions:
     joints:
     - left_hip_roll
     actuator_reduction:
-    - -1
+    - 1
     joint_reduction:
     - 1
     joint_offset:
@@ -307,7 +307,7 @@ transmissions:
     joints:
     - left_hip_yaw
     actuator_reduction:
-    - 1
+    - -1
     joint_reduction:
     - 1
     joint_offset:
@@ -319,7 +319,7 @@ transmissions:
     joints:
     - left_knee_pitch
     actuator_reduction:
-    - -1
+    - 1
     joint_reduction:
     - 1
     joint_offset:
@@ -331,7 +331,7 @@ transmissions:
     joints:
     - left_shank_yaw
     actuator_reduction:
-    - 1
+    - -1
     joint_reduction:
     - 1
     joint_offset:
@@ -343,7 +343,7 @@ transmissions:
     joints:
     - left_ankle_pitch
     actuator_reduction:
-    - -1
+    - 1
     joint_reduction:
     - 1
     joint_offset:
@@ -355,7 +355,7 @@ transmissions:
     joints:
     - left_ankle_roll
     actuator_reduction:
-    - 1
+    - -1
     joint_reduction:
     - 1
     joint_offset:
@@ -367,7 +367,7 @@ transmissions:
     joints:
     - right_hip_pitch
     actuator_reduction:
-    - 1
+    - -1
     joint_reduction:
     - 1
     joint_offset:
@@ -391,7 +391,7 @@ transmissions:
     joints:
     - right_hip_yaw
     actuator_reduction:
-    - 1
+    - -1
     joint_reduction:
     - 1
     joint_offset:
@@ -403,7 +403,7 @@ transmissions:
     joints:
     - right_knee_pitch
     actuator_reduction:
-    - 1
+    - -1
     joint_reduction:
     - 1
     joint_offset:
@@ -415,7 +415,7 @@ transmissions:
     joints:
     - right_shank_yaw
     actuator_reduction:
-    - 1
+    - -1
     joint_reduction:
     - 1
     joint_offset:
@@ -427,7 +427,7 @@ transmissions:
     joints:
     - right_ankle_pitch
     actuator_reduction:
-    - 1
+    - -1
     joint_reduction:
     - 1
     joint_offset:
@@ -439,7 +439,7 @@ transmissions:
     joints:
     - right_ankle_roll
     actuator_reduction:
-    - 1
+    - -1
     joint_reduction:
     - 1
     joint_offset:

@@ -146,7 +146,7 @@ def generate_launch_description():
     model = LaunchConfiguration("model")
     return LaunchDescription(
         [
-            DeclareLaunchArgument("model", default_value="half_body_robot",
+            DeclareLaunchArgument("model", default_value="full_body_robot",
                                   description="models/ 下的模型目录名"),
             DeclareLaunchArgument(
                 "mujoco_model",

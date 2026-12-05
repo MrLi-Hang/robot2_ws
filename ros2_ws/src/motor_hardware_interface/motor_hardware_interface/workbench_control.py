@@ -24,7 +24,7 @@ from rcl_interfaces.srv import GetParameters, SetParametersAtomically
 import rclpy
 from rclpy.action import ActionClient
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
-from rclpy.executors import MultiThreadedExecutor, SingleThreadedExecutor
+from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
@@ -37,9 +37,20 @@ from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 from .feedback_publisher import build_transmission_status
 from .helpers import (
     analyze_gravity_subset, disabled_config_metadata,
-    gravity_ignored_joints, resolve_gravity_urdf,
+    gravity_excluded_metadata, gravity_ignored_joints, resolve_gravity_urdf,
 )
-from .transmission_bridge import parse_joint_limits
+from .topic_bridge import BridgeError
+from .transmission_bridge import (
+    load_persisted_joint_limits, parse_joint_limits, save_persisted_joint_limits,
+)
+
+
+def _bounds_close(a, b, tol=1e-9):
+    return all(
+        (math.isinf(x) and math.isinf(y) and (x > 0) == (y > 0))
+        or (math.isfinite(x) and math.isfinite(y) and abs(x - y) <= tol)
+        for x, y in zip(a, b)
+    )
 
 FRESH_NS = 500_000_000
 RPC_TIMEOUT = 2.
@@ -140,12 +151,11 @@ class WorkbenchModel:
                 if lower >= upper:
                     raise ValueError(f'{name} 的耦合模型与 URDF 位置范围无交集')
                 self.limits[name] = lower, upper, velocity, effort
+        self.default_limits = dict(self.limits)
         # 部分注册组使用输入轴回退，只为会话中完整的输出关节对加载耦合区域。
         groups = {name: group for name, group in workspace_config.get('coupled_limits', {}).items()
                   if set(group['joints']).issubset(self.joint_names)}
         self.workspace = CoupledLimits(groups, self.joint_names)
-        coupled_names = {joint for group in groups.values() for joint in group['joints']}
-        self.dynamic_joint_names = [name for name in self.joint_names if name in coupled_names]
         coupled_tx_joints = {
             joint for group in self.model.groups if len(group.joints) > 1 for joint in group.joints
         }
@@ -164,8 +174,27 @@ class WorkbenchModel:
         self.disabled_groups = list(disabled_meta['groups'])
         self.disabled_joints = list(disabled_meta['joints'])
         self.disabled_motor_ids = list(disabled_meta['motor_ids'])
+        self.coupled_group_names = [
+            group.name for group in self.model.groups if len(group.joints) > 1
+        ]
+        self.coupled_joint_names = [
+            joint for group in self.model.groups if len(group.joints) > 1 for joint in group.joints
+        ]
+        self.coupled_motor_ids = {
+            self.ids[actuator]
+            for group in self.model.groups
+            if len(group.joints) > 1
+            for actuator in group.actuators
+        }
+        excluded_meta = gravity_excluded_metadata(config_file)
+        self.gravity_excluded_group_names = list(excluded_meta['groups'])
+        self.gravity_excluded_joint_names = list(excluded_meta['joints'])
+        self.gravity_excluded_motor_ids = set(excluded_meta['motor_ids'])
         gravity_urdf = resolve_gravity_urdf(urdf_file, self.joint_names)
-        ignored_gravity = gravity_ignored_joints(urdf_file, gravity_urdf, self.joint_names)
+        ignored_gravity = list(dict.fromkeys(
+            gravity_ignored_joints(urdf_file, gravity_urdf, self.joint_names)
+            + self.gravity_excluded_joint_names
+        ))
         gravity_analysis = analyze_gravity_subset(
             gravity_urdf, self.joint_names,
             ignored_joints=ignored_gravity,
@@ -180,11 +209,113 @@ class WorkbenchModel:
             if set(group.joints) <= eligible_set
             for actuator in group.actuators
         }
+        self.last_clamp_notice = ''
+
+    @staticmethod
+    def _new_clamp_events():
+        return {'pos': set(), 'vel': set(), 'eff': set(), 'coupled': set(), 'time_scale': 1.0}
+
+    @staticmethod
+    def _format_clamp_notice(events):
+        def _summarize(items):
+            ordered = sorted(items)
+            return ', '.join(ordered[:3]) + (f' 等{len(ordered)}项' if len(ordered) > 3 else '')
+        parts = []
+        if events['pos']:
+            parts.append(f"位置已钳位至软限（{_summarize(events['pos'])}）")
+        if events['coupled']:
+            parts.append(f"耦合关节已投影至可行域（{_summarize(events['coupled'])}）")
+        if events['vel']:
+            parts.append(f"速度已钳位（{_summarize(events['vel'])}）")
+        if events['eff']:
+            parts.append(f"力矩已钳位（{_summarize(events['eff'])}）")
+        if events['time_scale'] > 1.0 + 1e-6:
+            parts.append(f"轨迹已按速度限位降至 {100.0 / events['time_scale']:.1f}%")
+        return '；'.join(parts)
+
+    @staticmethod
+    def _bezier_segment_valid(mask, o0, o1, step, c0, c1, c2, c3):
+        h0, h1 = mask.shape
+        pending = [((c0, c1, c2, c3), 0)]
+        while pending:
+            controls, depth = pending.pop()
+            p0, p1, p2, p3 = controls
+            bx_min = min(p0[0], p1[0], p2[0], p3[0])
+            bx_max = max(p0[0], p1[0], p2[0], p3[0])
+            by_min = min(p0[1], p1[1], p2[1], p3[1])
+            by_max = max(p0[1], p1[1], p2[1], p3[1])
+            blo0 = math.floor((bx_min - o0) / step + 1e-8)
+            bhi0 = math.ceil((bx_max - o0) / step - 1e-8)
+            blo1 = math.floor((by_min - o1) / step + 1e-8)
+            bhi1 = math.ceil((by_max - o1) / step - 1e-8)
+            if (0 <= blo0 <= bhi0 < h0 and 0 <= blo1 <= bhi1 < h1
+                    and mask[blo0:bhi0 + 1, blo1:bhi1 + 1].all()):
+                continue
+            if depth == 12:
+                return False
+            m01x, m01y = (p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5
+            m12x, m12y = (p1[0] + p2[0]) * 0.5, (p1[1] + p2[1]) * 0.5
+            m23x, m23y = (p2[0] + p3[0]) * 0.5, (p2[1] + p3[1]) * 0.5
+            q01x, q01y = (m01x + m12x) * 0.5, (m01y + m12y) * 0.5
+            q12x, q12y = (m12x + m23x) * 0.5, (m12y + m23y) * 0.5
+            mid = ((q01x + q12x) * 0.5, (q01y + q12y) * 0.5)
+            pending.append(((mid, (q12x, q12y), (m23x, m23y), p3), depth + 1))
+            pending.append(((p0, (m01x, m01y), (q01x, q01y), mid), depth + 1))
+        return True
+
+    @staticmethod
+    def _recompute_monotone_velocities(times_ns, P, V, m_pos, start_idx, joint_indices):
+        for j in joint_indices:
+            if start_idx == 0:
+                kt = np.concatenate(([0], times_ns))
+                kp = np.concatenate(([m_pos[j]], P[:, j]))
+                offset = 1
+            else:
+                kt = times_ns
+                kp = P[:, j]
+                offset = 0
+            M = len(kt)
+            for k in range(1, M - 1):
+                dt0 = (kt[k] - kt[k - 1]) / 1e9
+                dt1 = (kt[k + 1] - kt[k]) / 1e9
+                d0 = (kp[k] - kp[k - 1]) / dt0
+                d1 = (kp[k + 1] - kp[k]) / dt1
+                if d0 * d1 > 0.0:
+                    lim = 3.0 * min(abs(d0), abs(d1))
+                    w1 = 2.0 * dt1 + dt0
+                    w2 = dt1 + 2.0 * dt0
+                    vel = max(-lim, min(lim, (w1 + w2) / (w1 / d0 + w2 / d1)))
+                else:
+                    vel = 0.0
+                V[k - offset, j] = vel
+            if M - 1 - offset >= start_idx:
+                V[M - 1 - offset, j] = 0.0
+
+    def active_workspace_groups(self, groups=None):
+        selected = self.workspace.groups if groups is None else {
+            name: self.workspace.groups[name] for name in groups
+        }
+        return {
+            name: spec for name, spec in selected.items()
+            if all(
+                j in self.default_limits and _bounds_close(self.limits[j][:2], self.default_limits[j][:2])
+                for j in spec[0]
+            )
+        }
+
+    @property
+    def dynamic_joint_names(self):
+        active_names = {
+            joint for joints, _, _, _ in self.active_workspace_groups().values() for joint in joints
+        }
+        return [name for name in self.joint_names if name in active_names]
 
     def active_limits(self, positions, *, groups=None):
-        selected = self.workspace.groups if groups is None else groups
+        selected = self.active_workspace_groups(groups)
+        if not selected:
+            return {name: bounds[:2] for name, bounds in self.limits.items()}
         if not all(name in positions and math.isfinite(positions[name])
-                   for group in selected for name in self.workspace.groups[group][0]):
+                   for spec in selected.values() for name in spec[0]):
             raise ValueError('动态限位缺少有效关节位置')
         self.workspace.validate(positions, groups=selected)
         return self.workspace.active_limits(
@@ -204,7 +335,7 @@ class WorkbenchModel:
             raise ValueError('反馈包含非有限值')
         # MCU 量化可能把边界回读推到相邻无效网格。仅在一格量化误差内
         # 归一实测保持位置；显式目标仍使用原值执行严格的耦合区域校验。
-        for joints, lower, step, _ in self.workspace.groups.values():
+        for joints, lower, step, _ in self.active_workspace_groups().values():
             for name, origin in zip(joints, lower):
                 axis = result[name]
                 tolerance = self.position_tolerance[name]
@@ -216,15 +347,20 @@ class WorkbenchModel:
                     result[name] = Axis(grid_position, axis.velocity, axis.effort)
         return result
 
-    def _complete(self, targets, measured, *, commanded=None):
+    def _complete(self, targets, measured, *, commanded=None, clamp_events=None):
         if set(measured) != set(self.joint_names):
             raise ValueError('缺少全模型新鲜反馈')
+        events = clamp_events if clamp_events is not None else self._new_clamp_events()
         explicit = set(targets) if commanded is None else set(commanded)
         result = {name: targets.get(name, Axis(measured[name].position))
                   for name in self.joint_names}
         for name, axis in result.items():
             lower, upper, velocity, effort = self.limits[name]
             uncommanded = name not in explicit
+            if not uncommanded:
+                m_pos = measured[name].position
+                if not math.isfinite(m_pos) or m_pos < lower - HOLD_COMPLIANCE_RAD or m_pos > upper + HOLD_COMPLIANCE_RAD:
+                    raise ValueError(f'{name} 当前实测位置超过软限位，不自动拉回')
             values = []
             for idx, (value, low, high) in enumerate(((axis.position, lower, upper),
                                                       (axis.velocity, -velocity, velocity),
@@ -235,22 +371,47 @@ class WorkbenchModel:
                     values.append(value)
                 else:
                     bounded = low if value < low else high
-                    # 未指令保持关节允许软停/重力顺从产生的微小越界并钳位到边界；
-                    # 显式目标仅消除 float32 传输舍入误差。
-                    if idx == 0 and uncommanded and abs(value - bounded) <= HOLD_COMPLIANCE_RAD:
-                        values.append(bounded)
-                    elif math.isclose(value, bounded, rel_tol=2**-24, abs_tol=2**-150):
-                        values.append(bounded)
+                    if idx == 0 and uncommanded:
+                        # 未指令保持关节允许软停/重力顺从产生的微小越界并钳位到边界。
+                        if abs(value - bounded) <= HOLD_COMPLIANCE_RAD or math.isclose(value, bounded, rel_tol=2**-24, abs_tol=2**-150):
+                            values.append(bounded)
+                        else:
+                            raise ValueError(f'{name} 目标非有限或超过 URDF P/V/E 限位')
                     else:
-                        raise ValueError(f'{name} 目标非有限或超过 URDF P/V/E 限位')
+                        values.append(bounded)
+                        if not math.isclose(value, bounded, rel_tol=2**-24, abs_tol=2**-150):
+                            events[('pos', 'vel', 'eff')[idx]].add(name)
             result[name] = Axis(*values)
         # 其他组可原位保持；只校验本次会运动或施力的耦合组。
-        moving_groups = [name for name, (joints, _, _, _) in self.workspace.groups.items()
+        moving_groups = [name for name, (joints, _, _, _) in self.active_workspace_groups().items()
                          if any(joint in explicit and (
                                 result[joint].position != measured[joint].position
                                 or result[joint].velocity != 0. or result[joint].effort != 0.)
                                 for joint in joints)]
-        self.workspace.validate({name: axis.position for name, axis in result.items()}, groups=moving_groups)
+        if moving_groups:
+            pos_map = {name: axis.position for name, axis in result.items()}
+            box_limits = {name: bounds[:2] for name, bounds in self.limits.items()}
+            inf_step = dict.fromkeys(self.joint_names, math.inf)
+            for group_name in moving_groups:
+                try:
+                    self.workspace.validate(pos_map, groups=[group_name])
+                except ValueError:
+                    joints = self.workspace.groups[group_name][0]
+                    for jname in joints:
+                        lo_j, hi_j = self.limits[jname][:2]
+                        mj = measured[jname].position
+                        if not math.isfinite(mj) or mj < lo_j - HOLD_COMPLIANCE_RAD or mj > hi_j + HOLD_COMPLIANCE_RAD:
+                            raise ValueError(f'{jname} 当前实测位置超过软限位，不自动拉回')
+                    prev_pos = {
+                        n: float(min(self.limits[n][1], max(self.limits[n][0], measured[n].position)))
+                        for n in self.joint_names
+                    }
+                    self.workspace.validate(prev_pos, groups=[group_name])
+                    projected = self.workspace.project_step(box_limits, prev_pos, pos_map, inf_step, groups=[group_name])
+                    for jname in joints:
+                        result[jname] = Axis(projected[jname], result[jname].velocity, result[jname].effort)
+                        pos_map[jname] = projected[jname]
+                    events['coupled'].add(group_name)
         # 同一 Model 验证完整传动组，禁止在客户端再实现混控。
         self.model.joint_to_actuator(result)
         return result
@@ -278,7 +439,9 @@ class WorkbenchModel:
         fresh(stamp_ns(message.header.stamp), now_ns)
         if not 0 < message.count == len(message.targets) <= 37:
             raise ValueError('手动快照数量无效')
-        values = self._complete(self._motors(message.targets, measured), measured)
+        events = self._new_clamp_events()
+        values = self._complete(self._motors(message.targets, measured), measured, clamp_events=events)
+        self.last_clamp_notice = self._format_clamp_notice(events)
         return [getattr(values[name], channel) for name in self.joint_names for channel in CHANNELS]
 
     def joint_target(self, message, measured, now_ns, previous=None, *, commanded=None):
@@ -289,12 +452,14 @@ class WorkbenchModel:
             raise ValueError('连续目标必须为模型内唯一关节及完整位置，不接受速度/力矩')
         targets = dict(previous or {})
         targets.update({name: Axis(value) for name, value in zip(names, message.position)})
-        values = self._complete(targets, measured, commanded=commanded)
+        events = self._new_clamp_events()
+        values = self._complete(targets, measured, commanded=commanded, clamp_events=events)
+        self.last_clamp_notice = self._format_clamp_notice(events)
         output = JointState(name=self.joint_names, position=[values[n].position for n in self.joint_names])
         output.header.stamp = message.header.stamp
         return output
 
-    def joint_trajectory(self, message, measured, now_ns, *, linear=False):
+    def joint_trajectory(self, message, measured, now_ns, *, linear=False, _clamp_events=None):
         if stamp_ns(message.header.stamp):
             fresh(stamp_ns(message.header.stamp), now_ns)
         names = list(message.joint_names)
@@ -303,6 +468,7 @@ class WorkbenchModel:
             raise ValueError('轨迹为空、关节名重复或不属于模型')
         if set(measured) != set(self.joint_names):
             raise ValueError('缺少全模型新鲜反馈')
+        events = _clamp_events if _clamp_events is not None else self._new_clamp_events()
         # Input stamp checks freshness; admission/switch latency must not shorten validated segments.
         J = len(self.joint_names)
         N = len(message.points)
@@ -345,9 +511,32 @@ class WorkbenchModel:
             i, j = np.argwhere(~np.isfinite(V))[0]
             raise ValueError(f'{self.joint_names[j]} 目标非有限或超过 URDF P/V/E 限位')
 
+        # 当前实测位置本身超出软限（超过顺从容差）时仍拒绝，不自动拉回。
+        for j, name in enumerate(self.joint_names):
+            if not math.isfinite(m_pos[j]) or m_pos[j] < lo[j] - HOLD_COMPLIANCE_RAD or m_pos[j] > hi[j] + HOLD_COMPLIANCE_RAD:
+                raise ValueError(f'{name} 当前实测位置超过软限位，不自动拉回')
+
         commanded_mask = np.zeros(J, dtype=bool)
         commanded_mask[col_idx] = True
         start_idx = 1 if times_ns[0] == 0 else 0
+
+        if times_ns[0] == 0:
+            pos_tol = (np.full(J, 1e-7, dtype=np.float64) if linear
+                       else np.array([self.position_tolerance[n] for n in self.joint_names], dtype=np.float64))
+            if np.any(np.abs(P[0] - m_pos) > pos_tol):
+                raise ValueError('零时刻目标未对齐实测位置，请改用未来路点')
+            P[0] = m_pos
+            V[0] = m_vel
+            for j, name in enumerate(self.joint_names):
+                val = float(V[0, j])
+                if not math.isfinite(val):
+                    raise ValueError(f'{name} 目标非有限或超过 URDF P/V/E 限位')
+                if not -vl[j] <= val <= vl[j]:
+                    bounded = -vl[j] if val < -vl[j] else vl[j]
+                    if not math.isclose(val, float(bounded), rel_tol=2**-24, abs_tol=2**-150):
+                        raise ValueError(f'{name} 目标非有限或超过 URDF P/V/E 限位')
+                    V[0, j] = bounded
+
         for j in range(J):
             if commanded_mask[j]:
                 continue
@@ -355,6 +544,196 @@ class WorkbenchModel:
                 P[start_idx:, j] = lo[j]
             elif m_pos[j] > hi[j] and m_pos[j] - hi[j] <= HOLD_COMPLIANCE_RAD:
                 P[start_idx:, j] = hi[j]
+
+        pos_clamped = np.zeros(J, dtype=bool)
+        if start_idx < N:
+            for j in range(J):
+                if not commanded_mask[j]:
+                    continue
+                for i in range(start_idx, N):
+                    val = float(P[i, j])
+                    if val < lo[j] or val > hi[j]:
+                        bounded = float(lo[j] if val < lo[j] else hi[j])
+                        P[i, j] = bounded
+                        if not math.isclose(val, bounded, rel_tol=2**-24, abs_tol=2**-150):
+                            pos_clamped[j] = True
+                            events['pos'].add(self.joint_names[j])
+            if not linear:
+                for j in range(J):
+                    for i in range(start_idx, N):
+                        val = float(V[i, j])
+                        if abs(val) > vl[j]:
+                            bounded = float(-vl[j] if val < -vl[j] else vl[j])
+                            V[i, j] = bounded
+                            if not math.isclose(val, bounded, rel_tol=2**-24, abs_tol=2**-150):
+                                events['vel'].add(self.joint_names[j])
+
+        # 耦合 2D CAD 可动区域：仅对越界路点/段投影，合法对角路径保持原样。
+        box_limits = {n: self.limits[n][:2] for n in self.joint_names}
+        inf_step = dict.fromkeys(self.joint_names, math.inf)
+        for group_name, (joints, lower, step, mask) in self.active_workspace_groups().items():
+            j0, j1 = joint_index[joints[0]], joint_index[joints[1]]
+            if not commanded_mask[j0] and not commanded_mask[j1]:
+                continue
+            moving = (P[:, j0] != m_pos[j0]) | (P[:, j1] != m_pos[j1]) | (V[:, j0] != 0.0) | (V[:, j1] != 0.0)
+            if not moving.any():
+                continue
+            o0, o1 = float(lower[0]), float(lower[1])
+            h0, h1 = mask.shape
+            prev_x = float(min(hi[j0], max(lo[j0], m_pos[j0])))
+            prev_y = float(min(hi[j1], max(lo[j1], m_pos[j1])))
+            for i in range(start_idx, N):
+                tx, ty = float(P[i, j0]), float(P[i, j1])
+                c0 = (tx - o0) / step
+                c1 = (ty - o1) / step
+                pt_ok = (math.isfinite(c0) and math.isfinite(c1)
+                         and 0 <= math.floor(c0 + 1e-8) and math.ceil(c0 - 1e-8) < h0
+                         and 0 <= math.floor(c1 + 1e-8) and math.ceil(c1 - 1e-8) < h1
+                         and bool(mask[math.floor(c0 + 1e-8):math.ceil(c0 - 1e-8) + 1,
+                                       math.floor(c1 + 1e-8):math.ceil(c1 - 1e-8) + 1].all()))
+                seg_ok = pt_ok and (
+                    (prev_x == tx and prev_y == ty)
+                    or self._bezier_segment_valid(mask, o0, o1, step, (prev_x, prev_y), (prev_x, prev_y), (tx, ty), (tx, ty))
+                )
+                if not seg_ok:
+                    if i == start_idx:
+                        self.workspace.validate({joints[0]: prev_x, joints[1]: prev_y}, groups=[group_name])
+                    projected = self.workspace.project_step(
+                        box_limits,
+                        {joints[0]: prev_x, joints[1]: prev_y},
+                        {joints[0]: tx, joints[1]: ty},
+                        inf_step,
+                        groups=[group_name],
+                    )
+                    P[i, j0] = projected[joints[0]]
+                    P[i, j1] = projected[joints[1]]
+                    pos_clamped[j0] = True
+                    pos_clamped[j1] = True
+                    events['coupled'].add(group_name)
+                prev_x, prev_y = float(P[i, j0]), float(P[i, j1])
+
+        # 路点钳位/投影或原切线导致 Hermite 过冲时，重算单调切线以消除过冲。
+        if not linear and start_idx < N:
+            monotone_joints = {j for j in range(J) if pos_clamped[j]}
+            if monotone_joints:
+                self._recompute_monotone_velocities(times_ns, P, V, m_pos, start_idx, sorted(monotone_joints))
+
+            P_prev_chk = np.vstack([m_pos[None, :], P[:-1]])
+            V_prev_chk = np.vstack([m_vel[None, :], V[:-1]])
+            dt_chk = np.diff(np.concatenate(([0], times_ns))) / 1e9
+            nz_chk = dt_chk > 0
+            if nz_chk.any():
+                p0, p1 = P_prev_chk[nz_chk], P[nz_chk]
+                v0, v1 = V_prev_chk[nz_chk], V[nz_chk]
+                dt = dt_chk[nz_chk, None]
+                a = 2.0 * p0 - 2.0 * p1 + dt * (v0 + v1)
+                b = -3.0 * p0 + 3.0 * p1 - dt * (2.0 * v0 + v1)
+                c = dt * v0
+                lo_tol, hi_tol = lo - 1e-7, hi + 1e-7
+                overshoot = (p0 < lo_tol) | (p0 > hi_tol) | (p1 < lo_tol) | (p1 > hi_tol)
+                has_a = np.abs(a) > 1e-14
+                disc = 4.0 * b * b - 12.0 * a * c
+                has_roots = has_a & (disc >= 0.0)
+                sqrt_disc = np.sqrt(np.where(has_roots, disc, 0.0))
+                denom_a = np.where(has_a, 6.0 * a, 1.0)
+                for s in ((-2.0 * b + sqrt_disc) / denom_a, (-2.0 * b - sqrt_disc) / denom_a):
+                    in_seg = has_roots & (s >= 0.0) & (s <= 1.0)
+                    if in_seg.any():
+                        pos_s = ((a * s + b) * s + c) * s + p0
+                        overshoot |= in_seg & ((pos_s < lo_tol) | (pos_s > hi_tol))
+                has_b = (~has_a) & (np.abs(b) > 1e-14)
+                sb = -c / np.where(has_b, 2.0 * b, 1.0)
+                in_seg_b = has_b & (sb >= 0.0) & (sb <= 1.0)
+                if in_seg_b.any():
+                    pos_sb = ((a * sb + b) * sb + c) * sb + p0
+                    overshoot |= in_seg_b & ((pos_sb < lo_tol) | (pos_sb > hi_tol))
+                extra_mono = [
+                    j for j in range(J)
+                    if commanded_mask[j] and j not in monotone_joints and overshoot[:, j].any()
+                ]
+                if extra_mono:
+                    self._recompute_monotone_velocities(times_ns, P, V, m_pos, start_idx, extra_mono)
+                    monotone_joints.update(extra_mono)
+                    for j in extra_mono:
+                        events['vel'].add(self.joint_names[j])
+
+                # 耦合组若因 Hermite 切线外凸超出 CAD 掩码，先尝试单调切线，仍外凸则对指令段切线置零退回直线。
+                for group_name, (joints, lower, step, mask) in self.active_workspace_groups().items():
+                    j0, j1 = joint_index[joints[0]], joint_index[joints[1]]
+                    if not commanded_mask[j0] and not commanded_mask[j1]:
+                        continue
+                    moving = (P[:, j0] != m_pos[j0]) | (P[:, j1] != m_pos[j1]) | (V[:, j0] != 0.0) | (V[:, j1] != 0.0)
+                    if not moving.any():
+                        continue
+                    o0, o1 = float(lower[0]), float(lower[1])
+                    dt1 = dt_chk[nz_chk]
+                    def _group_bezier_ok():
+                        x0, y0 = P_prev_chk[nz_chk, j0], P_prev_chk[nz_chk, j1]
+                        x3, y3 = P[nz_chk, j0], P[nz_chk, j1]
+                        x1 = x0 + dt1 * V_prev_chk[nz_chk, j0] / 3.0
+                        y1 = y0 + dt1 * V_prev_chk[nz_chk, j1] / 3.0
+                        x2 = x3 - dt1 * V[nz_chk, j0] / 3.0
+                        y2 = y3 - dt1 * V[nz_chk, j1] / 3.0
+                        for k in range(len(dt1)):
+                            if x0[k] == x3[k] == x1[k] == x2[k] and y0[k] == y3[k] == y1[k] == y2[k]:
+                                continue
+                            if not self._bezier_segment_valid(
+                                mask, o0, o1, step,
+                                (float(x0[k]), float(y0[k])), (float(x1[k]), float(y1[k])),
+                                (float(x2[k]), float(y2[k])), (float(x3[k]), float(y3[k])),
+                            ):
+                                return False
+                        return True
+                    if not _group_bezier_ok():
+                        todo = [j for j in (j0, j1) if j not in monotone_joints]
+                        if todo:
+                            self._recompute_monotone_velocities(times_ns, P, V, m_pos, start_idx, todo)
+                            monotone_joints.update(todo)
+                            V_prev_chk = np.vstack([m_vel[None, :], V[:-1]])
+                        if not _group_bezier_ok():
+                            V[start_idx:, j0] = 0.0
+                            V[start_idx:, j1] = 0.0
+                            V_prev_chk = np.vstack([m_vel[None, :], V[:-1]])
+                            events['coupled'].add(group_name)
+
+        # 速度超限时按最大超速比全局等比拉长轨迹时间，保持各关节同步。
+        for _ in range(3):
+            P_prev_v = np.vstack([m_pos[None, :], P[:-1]])
+            V_prev_v = np.vstack([m_vel[None, :], V[:-1]])
+            dt_ns = np.diff(np.concatenate(([0], times_ns)))
+            nz_v = dt_ns > 0
+            if not nz_v.any():
+                break
+            p0, p1 = P_prev_v[nz_v], P[nz_v]
+            v0, v1 = V_prev_v[nz_v], V[nz_v]
+            dt = (dt_ns[nz_v] / 1e9)[:, None]
+            if linear:
+                peak_vel = np.abs((p1 - p0) / dt)
+            else:
+                a = 2.0 * p0 - 2.0 * p1 + dt * (v0 + v1)
+                b = -3.0 * p0 + 3.0 * p1 - dt * (2.0 * v0 + v1)
+                c = dt * v0
+                peak_vel = np.maximum(np.abs(v0), np.abs(v1))
+                has_a = np.abs(a) > 1e-14
+                sv = -b / np.where(has_a, 3.0 * a, 1.0)
+                in_seg_v = has_a & (sv >= 0.0) & (sv <= 1.0)
+                if in_seg_v.any():
+                    vel_sv = np.abs((3.0 * a * sv * sv + 2.0 * b * sv + c) / dt)
+                    peak_vel = np.maximum(peak_vel, np.where(in_seg_v, vel_sv, 0.0))
+            max_ratio = float(np.max(peak_vel / vl))
+            if not math.isfinite(max_ratio) or max_ratio <= 1.0 + 1e-7:
+                break
+            if np.any(np.abs(m_vel) > vl + 1e-7):
+                break
+            scale = max_ratio * (1.0 + 1e-5)
+            new_dt_ns = np.where(nz_v, np.maximum(1, np.ceil(dt_ns * scale).astype(np.int64)), 0)
+            new_times_ns = np.cumsum(new_dt_ns)
+            if int(new_times_ns[-1]) > 0xFFFFFFFF * 10**6:
+                raise ValueError('轨迹降速后总时长超过允许范围')
+            times_ns = new_times_ns
+            if not linear and start_idx < N:
+                V[start_idx:] /= scale
+            events['time_scale'] *= scale
 
         bad_p = (P < lo) | (P > hi)
         if bad_p.any():
@@ -375,27 +754,7 @@ class WorkbenchModel:
                     raise ValueError(f'{self.joint_names[j]} 目标非有限或超过 URDF P/V/E 限位')
                 V[i, j] = bounded
 
-        if times_ns[0] == 0:
-            pos_tol = (np.full(J, 1e-7, dtype=np.float64) if linear
-                       else np.array([self.position_tolerance[n] for n in self.joint_names], dtype=np.float64))
-            if np.any(np.abs(P[0] - m_pos) > pos_tol):
-                raise ValueError('零时刻目标未对齐实测位置，请改用未来路点')
-            P[0] = m_pos
-            V[0] = m_vel
-            for j, name in enumerate(self.joint_names):
-                for arr, low, high in ((P, lo[j], hi[j]), (V, -vl[j], vl[j])):
-                    val = float(arr[0, j])
-                    if not math.isfinite(val):
-                        raise ValueError(f'{name} 目标非有限或超过 URDF P/V/E 限位')
-                    if not low <= val <= high:
-                        bounded = low if val < low else high
-                        if arr is P and abs(val - bounded) <= HOLD_COMPLIANCE_RAD:
-                            continue
-                        if not math.isclose(val, bounded, rel_tol=2**-24, abs_tol=2**-150):
-                            raise ValueError(f'{name} 目标非有限或超过 URDF P/V/E 限位')
-                        arr[0, j] = bounded
-
-        for group_name, (joints, lower, step, mask) in self.workspace.groups.items():
+        for group_name, (joints, lower, step, mask) in self.active_workspace_groups().items():
             j0, j1 = joint_index[joints[0]], joint_index[joints[1]]
             if not commanded_mask[j0] and not commanded_mask[j1]:
                 continue
@@ -504,7 +863,7 @@ class WorkbenchModel:
                     raise ValueError(f'{self.joint_names[j]} JTC 插值越过速度限位')
 
             dt1 = dt_arr[nz]
-            for group, (joints, lower, step, mask) in self.workspace.groups.items():
+            for group, (joints, lower, step, mask) in self.active_workspace_groups().items():
                 j0, j1 = joint_index[joints[0]], joint_index[joints[1]]
                 if not commanded_mask[j0] and not commanded_mask[j1]:
                     continue
@@ -583,9 +942,10 @@ class WorkbenchModel:
             )
             for i, t in enumerate(times_list)
         ]
+        self.last_clamp_notice = self._format_clamp_notice(events)
         return output
 
-    def _interval(self, before, after, dt, *, linear=False):
+    def _interval(self, before, after, dt, *, linear=False, commanded=None):
         # JTC P/V 使用三次 Hermite；端点合法还不足以保证段内位置/速度合法。
         for name in self.joint_names:
             p, q = before[name], after[name]
@@ -640,10 +1000,12 @@ class WorkbenchModel:
                     if abs((3*a*s*s + 2*b*s + c)/dt) > v_tol:
                         raise ValueError(f'{name} JTC 插值越过速度限位')
         if dt > 0:
-            self._workspace_interval(before, after, dt, linear=linear)
+            self._workspace_interval(before, after, dt, linear=linear, commanded=commanded)
 
-    def _workspace_interval(self, before, after, dt, *, linear):
-        for group, (joints, lower, step, mask) in self.workspace.groups.items():
+    def _workspace_interval(self, before, after, dt, *, linear, commanded=None):
+        for group, (joints, lower, step, mask) in self.active_workspace_groups().items():
+            if commanded is not None and not any(name in commanded for name in joints):
+                continue
             j0, j1 = joints
             o0, o1 = float(lower[0]), float(lower[1])
             h0, h1 = mask.shape
@@ -688,6 +1050,7 @@ class WorkbenchModel:
 
     def motor_trajectory(self, plan, measured, now_ns, *, linear=False):
         fresh(plan.sync_time_ns, now_ns)
+        events = self._new_clamp_events()
         message = JointTrajectory(joint_names=self.joint_names)
         frames = {}
         for point in plan.points:
@@ -702,14 +1065,14 @@ class WorkbenchModel:
             # MotorTrajectory 的 velocity 仅诊断；先映射位置，再在关节空间生成切矢。
             targets = [MotorCommandTarget(motor_id=p.motor_id, position=p.position,
                                          velocity=0., effort=p.effort) for p in points]
-            values = self._complete(self._motors(targets), measured)
+            values = self._complete(self._motors(targets), measured, clamp_events=events)
             message.points.append(JointTrajectoryPoint(
                 positions=[values[n].position for n in self.joint_names],
                 velocities=[values[n].velocity for n in self.joint_names],
                 effort=[values[n].effort for n in self.joint_names],
                 time_from_start=Duration(sec=t // 1000, nanosec=t % 1000 * 10**6)))
         if linear:
-            return self.joint_trajectory(message, measured, now_ns, linear=True)
+            return self.joint_trajectory(message, measured, now_ns, linear=True, _clamp_events=events)
         for index in range(1, len(message.points) - 1):
             before, point, after = message.points[index-1:index+2]
             dt0, dt1 = (times[index] - times[index-1])/1000., (times[index+1] - times[index])/1000.
@@ -722,7 +1085,7 @@ class WorkbenchModel:
                 if d0*d1 > 0.:
                     limit = 3*min(abs(d0), abs(d1))
                     point.velocities[joint] = max(-limit, min(limit, (w1+w2)/(w1/d0+w2/d1)))
-        return self.joint_trajectory(message, measured, now_ns)
+        return self.joint_trajectory(message, measured, now_ns, _clamp_events=events)
 
 
 @dataclass
@@ -826,11 +1189,20 @@ class WorkbenchControl(Node):
         self.config_file = self.declare_parameter('config_file', '', immutable).value
         self.urdf_file = self.declare_parameter('urdf_file', '', immutable).value
         self.model_name = self.declare_parameter('model_name', '', immutable).value
+        self.joint_limits_file = self.declare_parameter('joint_limits_file', '', immutable).value
         publish_states = self.declare_parameter('publish_joint_states', True, immutable).value
         self.mapping = WorkbenchModel(self.config_file, self.urdf_file)
         self._urdf_limits = dict(self.mapping.limits)
         self.declare_parameter('joint_limits_json', '')
         self.declare_parameter('return_mode_json', '')
+        self._persisted_limits = {}
+        self._runtime_limits_override = False
+        if self.joint_limits_file and not self.get_parameter('joint_limits_json').value:
+            try:
+                self._persisted_limits = load_persisted_joint_limits(
+                    self.joint_limits_file, self.model_name, self.mapping.joint_names)
+            except (BridgeError, OSError) as error:
+                self.get_logger().warning(f'忽略无效持久化关节限位 {self.joint_limits_file}: {error}')
         self._limits_confirmed = not bool(self.get_parameter('joint_limits_json').value)
         self._apply_joint_limits()
         self.add_on_set_parameters_callback(self._validate_joint_limits)
@@ -857,8 +1229,10 @@ class WorkbenchControl(Node):
         self._motor_state_stamp = None
         self._motor_state_received = 0.0
         self._policy_enabled_ids = set()
+        self._enable_hold = False
+        self._pending_enable_hold = False
         self._policy_mode = 'default'
-        self._mode, self._reason, self._reject = 'stopped', '等待新目标', ''
+        self._mode, self._reason, self._reject, self._clamp_notice = 'stopped', '等待新目标', '', ''
         self._gravity_enabled = self._effort_gain = None
         self._joint_effort_gains = {}
         self._locked_joints = []
@@ -877,6 +1251,8 @@ class WorkbenchControl(Node):
         self._last_status_json = None
         self._last_limit_errors = None
         self._last_dynamic_limits = None
+        self._last_configured_limits = None
+        self._pending_limit_publish = False
         self._last_publish_mono = 0.0
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self._status_pub = self.create_publisher(String, '/control/status', latched)
@@ -916,12 +1292,10 @@ class WorkbenchControl(Node):
         self._publish_status()
 
     def _joint_limits(self, value):
-        limits = parse_joint_limits(value, self.model_name,
-            {name: bounds[:2] for name, bounds in self._urdf_limits.items()})
-        if any(limits[name] != self._urdf_limits[name][:2]
-               for name in self.mapping.dynamic_joint_names):
-            raise ValueError('耦合关节的动态限位由模型和姿态计算，不能覆盖为静态限位')
-        return limits
+        defaults = {name: bounds[:2] for name, bounds in self._urdf_limits.items()}
+        if not value and not getattr(self, '_runtime_limits_override', False) and getattr(self, '_persisted_limits', None):
+            defaults.update(self._persisted_limits)
+        return parse_joint_limits(value, self.model_name, defaults)
 
     def _sync_hardware_limits(self, limits):
         finite = {name: bounds for name, bounds in limits.items()
@@ -991,6 +1365,13 @@ class WorkbenchControl(Node):
             if g not in seen_groups:
                 seen_groups.add(g)
                 locked_groups.append(g)
+        auto_locked = getattr(self.mapping, 'gravity_excluded_group_names', None)
+        if auto_locked is None:
+            auto_locked = getattr(self.mapping, 'coupled_group_names', ())
+        for g in auto_locked:
+            if g not in seen_groups:
+                seen_groups.add(g)
+                locked_groups.append(g)
         raw_angles = doc.get('standard_angles_rad', {})
         if not isinstance(raw_angles, dict):
             raise ValueError('return_mode.standard_angles_rad 必须为关节角度映射')
@@ -1032,15 +1413,37 @@ class WorkbenchControl(Node):
                     if parameter.name == 'joint_limits_json':
                         if len(parameters) != 1:
                             raise ValueError('关节限位需单独原子提交')
-                        if self._busy or self._runs or self._active:
-                            raise ValueError('请先停止控制器，再修改关节限位')
-                        self._sync_hardware_limits(self._joint_limits(parameter.value))
+                        active_motion = [name for name in self._active if name != 'gravity_controller']
+                        if self._busy or self._runs or active_motion or self._return_mode.get('enabled'):
+                            raise ValueError('请先停止运动控制器，再修改关节限位（失能或纯重力补偿态可修改）')
+                        limits = self._joint_limits(parameter.value)
+                        self._sync_hardware_limits(limits)
+                        custom = {
+                            name: bounds for name, bounds in limits.items()
+                            if not _bounds_close(bounds, self._urdf_limits[name][:2])
+                        }
+                        if self.joint_limits_file:
+                            try:
+                                save_persisted_joint_limits(
+                                    self.joint_limits_file,
+                                    self.model_name,
+                                    custom,
+                                    active_joints=set(self.mapping.joint_names),
+                                )
+                            except OSError as error:
+                                raise ValueError(f'主机软限位持久化保存失败：{error}') from error
+                        self._runtime_limits_override = True
+                        self.mapping.limits = {
+                            name: (*bounds, *self._urdf_limits[name][2:])
+                            for name, bounds in limits.items()
+                        }
+                        self._pending_limit_publish = True
                     elif parameter.name == 'return_mode_json':
                         if len(parameters) != 1:
                             raise ValueError('标准姿态回正参数需单独原子提交')
                         self._return_mode = self._parse_return_mode(parameter.value)
                         self._return_mode_dirty = True
-            except ValueError as error:
+            except (ValueError, BridgeError) as error:
                 return SetParametersResult(successful=False, reason=str(error))
             return SetParametersResult(successful=True)
 
@@ -1083,6 +1486,7 @@ class WorkbenchControl(Node):
 
     def _on_motor_state(self, message):
         had_enabled = bool(self._policy_enabled_ids)
+        seen_motor_state = self._motor_state_received > 0.0
         configured_ids = set(self.mapping.ids.values())
         enabled_ids = {
             int(s.motor_id) for s in message.control_states
@@ -1095,7 +1499,11 @@ class WorkbenchControl(Node):
         self._policy_enabled_ids = enabled_ids
         if not had_enabled and self._policy_enabled_ids:
             self._reject = ''
+            if seen_motor_state:
+                self._pending_enable_hold = True
         if had_enabled and not self._policy_enabled_ids:
+            self._pending_enable_hold = False
+            self._enable_hold = False
             self._policy_mode = 'default'
             self._clear_return_mode_state()
             if self._gravity_enabled is True:
@@ -1103,9 +1511,8 @@ class WorkbenchControl(Node):
             if self._mode in ('gravity', 'follow', 'trajectory', 'return') and not self._stopping:
                 self._stop('电机已失能', broadcast=False)
             self._publish_status(only_if_changed=True)
-        elif (self._mode == 'stopped' and not self._busy and not self._stopping
-              and not self._reject and self._can_enter_gravity()):
-            self._enter_gravity('零重力模式')
+        else:
+            self._try_enter_idle_mode()
 
     def _turn_off_gravity_param(self):
         if not self._set_gravity_params.service_is_ready():
@@ -1146,6 +1553,52 @@ class WorkbenchControl(Node):
             return False
         return True
 
+    def _can_enter_enable_hold(self):
+        if (self._gravity_enabled is True or not self._controllers_ready
+                or self._stopping or self._busy or self._connected_clients == 0):
+            return False
+        if (self._motor_session_id <= 0
+                or time.monotonic() - self._motor_state_received > 1.0
+                or not self._policy_enabled_ids):
+            return False
+        if not self._list.service_is_ready() or not self._switch.service_is_ready():
+            return False
+        try:
+            self._measured()
+        except ValueError:
+            return False
+        return True
+
+    def _enter_enable_hold(self):
+        def build(measured, now):
+            msg = JointState(
+                name=list(self.mapping.joint_names),
+                position=[measured[n].position for n in self.mapping.joint_names],
+            )
+            msg.header.stamp = self.get_clock().now().to_msg()
+            output = self.mapping.joint_target(msg, measured, now, commanded=set())
+            self._follow_targets = {
+                name: Axis(value) for name, value in zip(output.name, output.position)
+            }
+            self._follow_commanded = set()
+            return output
+        self._enable_hold = True
+        if not self._submit('follow', build):
+            self._clear_follow()
+            return
+        self._reason = '整机使能位置保持中'
+
+    def _try_enter_idle_mode(self):
+        if self._busy or self._stopping or self._reject:
+            return
+        if (self._mode == 'stopped' or (self._mode == 'follow' and self._enable_hold)) \
+                and self._can_enter_gravity():
+            self._pending_enable_hold = False
+            self._enter_gravity('零重力模式')
+        elif self._mode == 'stopped' and self._pending_enable_hold and self._can_enter_enable_hold():
+            self._pending_enable_hold = False
+            self._enter_enable_hold()
+
     def _set_gravity_locked_joints(self, locked_joints):
         locked_list = list(locked_joints)
         self._locked_joints = locked_list
@@ -1185,13 +1638,16 @@ class WorkbenchControl(Node):
         max_return_torque = float(return_cfg.get('max_return_torque_nm', 2.0) or 0.0)
         kd_scale = float(return_cfg.get('kd_scale', 0.0) or 0.0)
         group_by_mid = getattr(self.mapping, 'group_by_motor_id', {})
+        excluded_ids = getattr(self.mapping, 'gravity_excluded_motor_ids', None)
+        if excluded_ids is None:
+            excluded_ids = getattr(self.mapping, 'coupled_motor_ids', set())
         motor_types = getattr(self.mapping, 'motor_types', {})
         for mid in sorted(self._policy_enabled_ids):
             gains = self.mapping.policy_defaults.get(mid) or {}
             kp_def = float(gains.get('kp', 0.0) or 0.0)
             kd_def = float(gains.get('kd', 0.0) or 0.0)
             if mode == 'return':
-                if group_by_mid.get(mid) in locked_groups:
+                if group_by_mid.get(mid) in locked_groups or mid in excluded_ids:
                     kp = kp_def
                     kd = kd_def
                     spring_cap = MotorPolicyTarget.SPRING_TORQUE_UNLIMITED
@@ -1255,10 +1711,12 @@ class WorkbenchControl(Node):
     def _on_client_count(self, message):
         self._connected_clients = max(0, message.data)
         if self._connected_clients == 0:
+            self._pending_enable_hold = False
             self._stop('客户端归零')
 
     def _reject_input(self, reason, state=None):
         self._reject = str(reason)
+        self._clamp_notice = ''
         self.get_logger().warning('控制输入被拒绝：' + self._reject)
         if state:
             state.active = state.completed = False
@@ -1273,6 +1731,7 @@ class WorkbenchControl(Node):
         self._follow_targets = {}
         self._follow_commanded = set()
         self._follow_stamp = 0
+        self._enable_hold = False
 
     def _build_follow(self, measured, now):
         if self._pending_follow is None:
@@ -1307,6 +1766,11 @@ class WorkbenchControl(Node):
         self._follow_targets = {name: Axis(value) for name, value in zip(output.name, output.position)}
         self._follow_commanded = next_commanded
         self._follow_stamp = stamp
+        self._clamp_notice = getattr(self.mapping, 'last_clamp_notice', '')
+        if self._clamp_notice:
+            self.get_logger().info(f'关节目标已钳位: {self._clamp_notice}')
+        self._enable_hold = False
+        self._pending_enable_hold = False
         if self._busy:
             return  # The in-flight switch will publish only this latest admitted target.
         if self._mode == 'return':
@@ -1315,6 +1779,7 @@ class WorkbenchControl(Node):
             try:
                 self._publish_follow(output)
                 self._reject = ''
+                self._publish_status(only_if_changed=True)
             except ValueError as error:
                 self._fail(str(error))
         elif not self._submit('follow', self._build_follow):
@@ -1351,13 +1816,32 @@ class WorkbenchControl(Node):
         received_at_ns = self.get_clock().now().nanoseconds
         in_stamp = stamp_ns(message.header.stamp)
         cached = None
+        cached_notice = ''
+        commanded_names = set(message.joint_names)
+        uncommanded_names = ()
 
         def build(measured, _now):
-            nonlocal cached
+            nonlocal cached, cached_notice, uncommanded_names
             if cached is not None:
                 output, first_point_values, first_dt_s = cached
-                self.mapping._interval(measured, first_point_values, first_dt_s, linear=False)
-                return output
+                cache_ok = set(measured) == set(self.mapping.joint_names)
+                if cache_ok:
+                    for name in self.mapping.joint_names:
+                        pos = measured[name].position
+                        lo_j, hi_j = self.mapping.limits[name][:2]
+                        if not math.isfinite(pos) or pos < lo_j - HOLD_COMPLIANCE_RAD or pos > hi_j + HOLD_COMPLIANCE_RAD:
+                            cache_ok = False
+                            break
+                if cache_ok:
+                    for name in uncommanded_names:
+                        if abs(measured[name].position - first_point_values[name].position) > HOLD_COMPLIANCE_RAD:
+                            cache_ok = False
+                            break
+                if cache_ok:
+                    self.mapping._interval(
+                        measured, first_point_values, first_dt_s, linear=False, commanded=commanded_names)
+                    self.mapping.last_clamp_notice = cached_notice
+                    return output
             try:
                 output = self.mapping.joint_trajectory(message, measured, received_at_ns)
             except ValueError as error:
@@ -1366,8 +1850,8 @@ class WorkbenchControl(Node):
                         f'trajectory input 时间戳拒绝: stamp={in_stamp} now={received_at_ns} '
                         f'diff_ms={(received_at_ns - in_stamp) / 1e6:+.1f}')
                 raise
-            if (set(message.joint_names) == set(self.mapping.joint_names)
-                    and output.points
+            cached_notice = getattr(self.mapping, 'last_clamp_notice', '')
+            if (output.points
                     and stamp_ns(output.points[0].time_from_start) > 0):
                 pt0 = output.points[0]
                 first_point_values = {
@@ -1375,9 +1859,12 @@ class WorkbenchControl(Node):
                     for i, name in enumerate(output.joint_names)
                 }
                 first_dt_s = stamp_ns(pt0.time_from_start) / 10**9
+                uncommanded_names = tuple(
+                    name for name in self.mapping.joint_names if name not in commanded_names)
                 cached = (output, first_point_values, first_dt_s)
             return output
 
+        self._pending_enable_hold = False
         self._submit('trajectory', build, state, raw_linear=raw_linear)
 
     def _submit(self, mode, build, state=None, *, raw_linear=False):
@@ -1385,6 +1872,11 @@ class WorkbenchControl(Node):
             if self._connected_clients == 0 or self._stopping or self._busy:
                 raise ValueError('客户端归零或控制切换尚未完成')
             result = build(self._measured(), self.get_clock().now().nanoseconds)
+            notice = getattr(self.mapping, 'last_clamp_notice', '')
+            if notice or mode != 'follow':
+                self._clamp_notice = notice
+            if self._clamp_notice:
+                self.get_logger().info(f'控制输入已钳位: {self._clamp_notice}')
             if state:
                 state.total_ms = stamp_ns(result.points[-1].time_from_start) // 10**6
             if not self._list.service_is_ready() or not self._switch.service_is_ready():
@@ -1475,7 +1967,11 @@ class WorkbenchControl(Node):
         if mode in ('follow', 'return'):
             self._publish_follow(output)
             self._busy, self._mode = False, mode
-            self._reason = '标准姿态回正中' if mode == 'return' else '连续目标跟随中'
+            self._reason = ('标准姿态回正中' if mode == 'return'
+                            else '整机使能位置保持中' if self._enable_hold else '连续目标跟随中')
+            if mode == 'follow' and self._enable_hold and self._can_enter_gravity():
+                self._enter_gravity('零重力模式')
+                return
         else:
             if not self._action.server_is_ready():
                 raise ValueError('JTC action 服务不可达')
@@ -1537,6 +2033,7 @@ class WorkbenchControl(Node):
             return
         if not self._list.service_is_ready() or not self._switch.service_is_ready():
             return
+        self._pending_enable_hold = False
         self._clear_follow()
         self._clear_return_mode_state()
         self._epoch += 1
@@ -1601,6 +2098,7 @@ class WorkbenchControl(Node):
     def _release_hold(self, reason='已释放保持'):
         if self._stopping:
             return
+        self._pending_enable_hold = False
         self._clear_return_mode_state()
         if self._mode == 'stopped' and not self._busy:
             if self._can_enter_gravity():
@@ -1617,7 +2115,7 @@ class WorkbenchControl(Node):
             return
         self._epoch += 1
         epoch = self._epoch
-        self._busy, self._mode, self._reason, self._reject = True, 'switching', reason, ''
+        self._busy, self._mode, self._reason, self._reject, self._clamp_notice = True, 'switching', reason, '', ''
         self._publish_status()
         def finish_idle():
             self._busy, self._mode, self._reason = False, 'stopped', reason
@@ -1711,11 +2209,10 @@ class WorkbenchControl(Node):
             self._cancel_one(run, epoch, canceled)
 
     def _cancel(self):
-        if self._mode == 'follow':
-            self._stop('取消连续目标')
+        if self._stopping or not self._runs:
             return
-        if self._busy or self._stopping:
-            self._stop('切换期间取消轨迹')
+        if self._busy:
+            self._stop('切换期间取消轨迹', broadcast=False)
             return
         self._epoch += 1
         self._busy = True
@@ -1769,6 +2266,7 @@ class WorkbenchControl(Node):
 
     def _stop(self, reason, reject='', *, broadcast=True):
         self.get_logger().warning(f'停止控制: reason={reason} reject={reject} broadcast={broadcast}')
+        self._pending_enable_hold = False
         self._clear_follow()
         self._clear_return_mode_state()
         self._policy_mode = 'default'
@@ -1784,7 +2282,7 @@ class WorkbenchControl(Node):
             self._stop_pub.publish(Empty())
         self._stop_policy_id = self._epoch % 0xFFFFFFFF or 1
         self._busy = self._stopping = True
-        self._mode, self._reason, self._reject = 'stopping', reason, reject
+        self._mode, self._reason, self._reject, self._clamp_notice = 'stopping', reason, reject, ''
         for run in list(self._runs):
             if run.handle:
                 self._cancel_one(run, self._epoch)
@@ -1906,6 +2404,9 @@ class WorkbenchControl(Node):
                         record[5](reason)
                     else:
                         self._stop(reason, reason)
+        if getattr(self, '_pending_limit_publish', False):
+            self._pending_limit_publish = False
+            self._publish_status(only_if_changed=True)
         if self.mapping.dynamic_joint_names and now - self._last_dynamic_check >= DYNAMIC_STATUS_PERIOD:
             self._last_dynamic_check = now
             self._publish_status(only_if_changed=True)
@@ -1944,11 +2445,11 @@ class WorkbenchControl(Node):
                     self._reject = ''
                 self._publish_status(only_if_changed=True)
                 if not self._busy and not self._stopping:
-                    if self._mode == 'stopped' and not self._reject and self._can_enter_gravity():
-                        self._enter_gravity('零重力模式')
-                    elif self._mode in ('gravity', 'return') and self._gravity_enabled is False:
+                    if self._mode in ('gravity', 'return') and self._gravity_enabled is False:
                         self._clear_return_mode_state()
                         self._release_hold('已关闭重力补偿')
+                    else:
+                        self._try_enter_idle_mode()
             self._watch(self._params_future, None, '读取重力配置', parameters,
                         on_error=lambda _: self._unknown_parameters())
         elif not self._params.service_is_ready():
@@ -1992,11 +2493,11 @@ class WorkbenchControl(Node):
                     raise ValueError('检测到非互斥的 active 控制器集合')
                 self._publish_status(only_if_changed=True)
                 if not self._busy and not self._stopping:
-                    if self._mode == 'stopped' and not self._reject and self._can_enter_gravity():
-                        self._enter_gravity('零重力模式')
-                    elif self._mode in ('gravity', 'return') and self._gravity_enabled is False:
+                    if self._mode in ('gravity', 'return') and self._gravity_enabled is False:
                         self._clear_return_mode_state()
                         self._release_hold('已关闭重力补偿')
+                    else:
+                        self._try_enter_idle_mode()
             self._watch(self._poll_future, epoch, '读取控制器状态', observed)
         self._poll_gravity_params()
         self._publish_status()
@@ -2019,6 +2520,8 @@ class WorkbenchControl(Node):
         """Return True if any coupled dynamic joint bound shifted beyond deadband."""
         if self._last_dynamic_limits is None:
             return True
+        if set(limits) != set(self._last_dynamic_limits):
+            return True
         for name in self.mapping.dynamic_joint_names:
             prev = self._last_dynamic_limits.get(name)
             curr = limits.get(name)
@@ -2032,6 +2535,8 @@ class WorkbenchControl(Node):
         return False
 
     def _publish_status(self, *, only_if_changed=False):
+        if getattr(self, '_limits_confirmed', False) and hasattr(self, 'get_parameter'):
+            self._apply_joint_limits()
         feedback_error = ''
         try:
             measured = self._measured()
@@ -2043,7 +2548,7 @@ class WorkbenchControl(Node):
         limit_errors = {}
         positions = {name: axis.position for name, axis in
                      (self._follow_targets or measured).items()} if feedback_fresh else {}
-        for group, (joints, _, _, _) in self.mapping.workspace.groups.items():
+        for group, (joints, _, _, _) in self.mapping.active_workspace_groups().items():
             try:
                 if not feedback_fresh:
                     raise ValueError(feedback_error)
@@ -2063,6 +2568,7 @@ class WorkbenchControl(Node):
         } if isinstance(rm, dict) else None)
         status = dict(model=self.model_name, joint_names=self.mapping.joint_names,
             mode=self._mode, reason=self._reason, reject=self._reject,
+            clamp_notice=getattr(self, '_clamp_notice', ''),
             output_topic='/motor/command', trajectory_output_topic=ACTION,
             gravity_enabled=self._gravity_enabled, effort_gain=self._effort_gain,
             joint_effort_gains=dict(getattr(self, '_joint_effort_gains', {})),
@@ -2087,15 +2593,32 @@ class WorkbenchControl(Node):
                          if self._stop_policy_id else ''))
         status_json = json.dumps(status, ensure_ascii=False)
         dynamic_limits = {name: limits[name] for name in self.mapping.dynamic_joint_names}
+        configured_limits = {
+            name: {
+                'lower': float(bounds[0]) if math.isfinite(bounds[0]) else None,
+                'upper': float(bounds[1]) if math.isfinite(bounds[1]) else None,
+            }
+            for name, bounds in self.mapping.limits.items()
+        }
+        urdf_limits = getattr(self, '_urdf_limits', None)
+        custom_limit_names = (
+            sorted(
+                name for name, bounds in self.mapping.limits.items()
+                if name in urdf_limits and not _bounds_close(bounds[:2], urdf_limits[name][:2])
+            )
+            if urdf_limits else []
+        )
         now_mono = time.monotonic()
         if (only_if_changed and status_json == self._last_status_json
                 and limit_errors == self._last_limit_errors
+                and configured_limits == getattr(self, '_last_configured_limits', None)
                 and not self._dynamic_limits_changed(dynamic_limits)
                 and now_mono - self._last_publish_mono < 1.0):
             return
         self._last_status_json = status_json
         self._last_limit_errors = dict(limit_errors)
         self._last_dynamic_limits = dynamic_limits
+        self._last_configured_limits = configured_limits
         self._last_publish_mono = now_mono
         self._status_pub.publish(String(data=status_json))
         self._transmission_pub.publish(String(data=build_transmission_status(
@@ -2118,6 +2641,8 @@ class WorkbenchControl(Node):
                    'disabled_groups': self.mapping.disabled_groups,
                    'disabled_motor_ids': self.mapping.disabled_motor_ids,
                    'dynamic_joint_names': self.mapping.dynamic_joint_names,
+                   'configured_joint_limits': configured_limits,
+                   'custom_joint_limit_names': custom_limit_names,
                    'joint_limit_error': '；'.join(dict.fromkeys(limit_errors.values())),
                    'joint_limit_errors': limit_errors,
                    'joint_velocity_limits': {name: bounds[2] for name, bounds in self.mapping.limits.items()},
@@ -2131,7 +2656,7 @@ def main(args=None):
     executor = None
     try:
         node = WorkbenchControl()
-        executor = MultiThreadedExecutor(num_threads=2)
+        executor = SingleThreadedExecutor()
         executor.add_node(node)
         executor.spin()
     except KeyboardInterrupt:

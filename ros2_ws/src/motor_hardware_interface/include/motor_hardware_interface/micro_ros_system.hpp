@@ -71,7 +71,8 @@ private:
   bool motion_current(const TimePoint &now, bool latch, std::string &error);
   bool control_current(const TimePoint &now, bool latch, std::string &error);
   bool controls_armed(const TimePoint &now, std::string &error) const;
-  bool update_states(const TimePoint &now, bool latch, std::string &error);
+  bool update_states(const TimePoint &now, bool latch, std::string &error,
+                     bool allow_partial_mapping = false);
   bool command_valid(std::string &error);
   bool transitioned_claims(const std::vector<std::string> &start_interfaces,
                            const std::vector<std::string> &stop_interfaces,
@@ -84,6 +85,7 @@ private:
   std::unique_ptr<robot_transmission::Model> model_;
   std::map<uint16_t, std::string> id_to_actuator_;
   std::set<uint16_t> expected_ids_;
+  std::set<uint16_t> gravity_excluded_motor_ids_;
   std::set<std::string> required_command_interfaces_;
   std::set<std::string> effort_command_interfaces_;
   std::set<std::string> claimed_command_interfaces_;
@@ -99,6 +101,8 @@ private:
   std::vector<double> command_effort_;
   std::vector<double> recovery_min_;
   std::vector<double> recovery_max_;
+  std::vector<bool> gravity_hold_joint_;
+  std::vector<std::vector<uint16_t>> gravity_hold_motor_ids_;
 
   std::shared_ptr<rclcpp::Node> node_;
   std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> executor_;
@@ -118,6 +122,7 @@ private:
   uint64_t session_time_floor_ns_{0};
   uint32_t motion_seq_{0};
   uint32_t last_mapped_motion_seq_{0U};
+  bool last_mapping_complete_{false};
   uint32_t control_seq_{0};
   uint32_t command_seq_{0};
   bool active_{false};

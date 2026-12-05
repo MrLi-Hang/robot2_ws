@@ -38,7 +38,7 @@ source install/setup.bash
 ros2 launch robot_bringup robot.launch.py
 ```
 
-打开 `http://localhost:8080/workbench/`。默认模型为 `half_body_robot`，模型、Agent 和控制会话在页面中选择。启动时电机保持失能。HTTP 和 rosbridge 监听本机，WebSocket 校验工作台来源。启动参数见 [robot_bringup](ros2_ws/src/robot_bringup/README.md)。
+打开 `http://localhost:8080/workbench/`。默认模型为 `full_body_robot`，模型、Agent 和控制会话在页面中选择。启动时电机保持失能。HTTP 和 rosbridge 监听本机，WebSocket 校验工作台来源。启动参数见 [robot_bringup](ros2_ws/src/robot_bringup/README.md)。
 
 ## 控制与设备维护
 

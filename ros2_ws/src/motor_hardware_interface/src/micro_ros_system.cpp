@@ -11,6 +11,8 @@
 #include <thread>
 #include <utility>
 
+#include <yaml-cpp/yaml.h>
+
 #include "can_bridge_msgs/msg/motor_command_target.hpp"
 #include "hardware_interface/types/hardware_interface_type_values.hpp"
 #include "pluginlib/class_list_macros.hpp"
@@ -110,10 +112,36 @@ bool MicroRosSystem::load_model(const std::string &path, std::string &error) {
     error = "hardware parameter 'config_file' is required";
     return false;
   }
+  gravity_excluded_motor_ids_.clear();
   try {
     const auto transmissions = info_.hardware_parameters.find("transmissions_file");
     model_ = std::make_unique<robot_transmission::Model>(robot_transmission::Model::load(
       path, transmissions == info_.hardware_parameters.end() ? "" : transmissions->second));
+    const auto doc = YAML::LoadFile(path);
+    const auto hardware = doc["motor_hardware"];
+    const auto excluded = hardware["gravity_excluded_motor_ids"];
+    if (excluded && !excluded.IsNull()) {
+      if (!excluded.IsSequence()) {
+        error = "gravity_excluded_motor_ids must be a sequence";
+        return false;
+      }
+      for (const auto &item : excluded) {
+        if (!item.IsScalar()) {
+          error = "gravity_excluded_motor_ids entries must be integer motor IDs in 1..64";
+          return false;
+        }
+        const std::string raw = item.Scalar();
+        char *end = nullptr;
+        errno = 0;
+        const long parsed = std::strtol(raw.c_str(), &end, 10);
+        if (raw.empty() || errno != 0 || end != raw.c_str() + raw.size() ||
+            parsed < 1 || parsed > static_cast<long>(kIdMax)) {
+          error = "gravity_excluded_motor_ids entry out of range 1..64: " + raw;
+          return false;
+        }
+        gravity_excluded_motor_ids_.insert(static_cast<uint16_t>(parsed));
+      }
+    }
     return true;
   } catch (const std::exception &exception) {
     error = "transmission model: " + std::string(exception.what());
@@ -262,6 +290,30 @@ bool MicroRosSystem::build_interface_mapping(std::string &error) {
     error = "ROS/model joints differ; missing=" + joined(missing) + " extra=" + joined(extra);
     return false;
   }
+  gravity_hold_joint_.assign(info_.joints.size(), false);
+  gravity_hold_motor_ids_.assign(info_.joints.size(), {});
+  const auto &actuator_ids = model_->actuator_ids();
+  for (const auto &group : model_->groups()) {
+    std::vector<uint16_t> motor_ids;
+    motor_ids.reserve(group.actuators.size());
+    for (const auto &actuator : group.actuators) {
+      motor_ids.push_back(static_cast<uint16_t>(actuator_ids.at(actuator)));
+    }
+    const bool is_coupled = group.joints.size() > 1U || group.actuators.size() > 1U;
+    const bool is_excluded = std::any_of(
+      motor_ids.begin(), motor_ids.end(),
+      [this](uint16_t id) { return gravity_excluded_motor_ids_.count(id) > 0U; });
+    if (!is_coupled && !is_excluded) {
+      continue;
+    }
+    for (const auto &joint_name : group.joints) {
+      const auto idx_it = joint_indices_.find(joint_name);
+      if (idx_it != joint_indices_.end()) {
+        gravity_hold_joint_[idx_it->second] = true;
+        gravity_hold_motor_ids_[idx_it->second] = motor_ids;
+      }
+    }
+  }
   return true;
 }
 
@@ -306,8 +358,11 @@ MicroRosSystem::on_init(const hardware_interface::HardwareInfo &info) {
         if (!names || !bounds || parameters.size() != 2) {
           return reject("position limit names and bounds must be set atomically together");
         }
-        if (writer_enabled_ || !claimed_command_interfaces_.empty()) {
-          return reject("stop and release command interfaces before updating position limits");
+        const bool motion_claimed = std::any_of(
+          claimed_command_interfaces_.begin(), claimed_command_interfaces_.end(),
+          [this](const auto &name) { return required_command_interfaces_.count(name); });
+        if (motion_claimed) {
+          return reject("stop and release position/velocity command interfaces before updating position limits");
         }
         if (names->get_type() != rclcpp::ParameterType::PARAMETER_STRING_ARRAY ||
             bounds->get_type() != rclcpp::ParameterType::PARAMETER_DOUBLE_ARRAY) {
@@ -340,7 +395,7 @@ MicroRosSystem::on_init(const hardware_interface::HardwareInfo &info) {
     motion_sub_ = node_->create_subscription<Motion>("/motor/motion",
       rclcpp::QoS(1).best_effort(), [this](Motion::SharedPtr message) { on_motion(message); });
     control_sub_ = node_->create_subscription<Control>("/motor/state",
-      rclcpp::QoS(1).reliable(), [this](Control::SharedPtr message) { on_control(message); });
+      rclcpp::QoS(1).best_effort(), [this](Control::SharedPtr message) { on_control(message); });
     stop_sub_ = node_->create_subscription<std_msgs::msg::Empty>("/control/stop",
       rclcpp::QoS(1).reliable(), [this](std_msgs::msg::Empty::SharedPtr) { close_writer(); });
   } catch (const std::exception &exception) {
@@ -357,6 +412,7 @@ MicroRosSystem::on_init(const hardware_interface::HardwareInfo &info) {
   recovery_min_.assign(info_.joints.size(), unlimited);
   recovery_max_.assign(info_.joints.size(), unlimited);
   last_mapped_motion_seq_ = 0U;
+  last_mapping_complete_ = false;
   return hardware_interface::CallbackReturn::SUCCESS;
 }
 
@@ -439,6 +495,7 @@ bool MicroRosSystem::fail(std::string error) {
   faulted_ = true;
   armed_ = false;
   last_mapped_motion_seq_ = 0U;
+  last_mapping_complete_ = false;
   // 广播器可能继续发布，不能把故障前的测量重新标成新反馈。
   const auto invalid = std::numeric_limits<double>::quiet_NaN();
   std::fill(position_.begin(), position_.end(), invalid);
@@ -574,6 +631,7 @@ void MicroRosSystem::on_control(const Control::SharedPtr message) {
     control_seq_ = 0U;
     motion_seq_ = 0U;
     last_mapped_motion_seq_ = 0U;
+    last_mapping_complete_ = false;
     latest_motion_.reset();
     motion_valid_ = false;
   } else if (control_seq_ != 0U && !newer(message->sequence, control_seq_)) {
@@ -664,11 +722,13 @@ bool MicroRosSystem::controls_armed(const TimePoint &now, std::string &error) co
   return enabled;
 }
 
-bool MicroRosSystem::update_states(const TimePoint &now, bool latch, std::string &error) {
+bool MicroRosSystem::update_states(const TimePoint &now, bool latch, std::string &error,
+                                   bool allow_partial_mapping) {
   if (!motion_current(now, latch, error)) {
     return false;
   }
-  if (last_mapped_motion_seq_ != 0U && latest_motion_->seq == last_mapped_motion_seq_) {
+  if (last_mapped_motion_seq_ != 0U && latest_motion_->seq == last_mapped_motion_seq_ &&
+      (last_mapping_complete_ || allow_partial_mapping)) {
     return true;
   }
   robot_transmission::AxisMap actuators;
@@ -681,30 +741,83 @@ bool MicroRosSystem::update_states(const TimePoint &now, bool latch, std::string
     }
     actuators.emplace(name, robot_transmission::Axis(found->position, found->velocity, found->effort));
   }
-  robot_transmission::AxisMap joints;
-  try {
-    joints = model_->actuator_to_joint(actuators);
-  } catch (const std::exception &exception) {
-    error = "transmission feedback mapping failed: " + std::string(exception.what());
-    return latch ? fail(error) : false;
-  }
-  if (joints.size() != model_->joint_names().size()) {
-    error = "transmission feedback group is incomplete";
-    return latch ? fail(error) : false;
-  }
-  for (const auto &[name, axis] : joints) {
-    if (joint_indices_.count(name) == 0U || !std::isfinite(axis.position) ||
-        !std::isfinite(axis.velocity) || !std::isfinite(axis.effort)) {
-      error = "transmission feedback contains invalid joint";
-      return latch ? fail(error) : false;
+  const auto invalid = std::numeric_limits<double>::quiet_NaN();
+  std::string mapping_error;
+  for (const auto &group : model_->groups()) {
+    robot_transmission::AxisMap group_actuators;
+    bool group_ok = true;
+    std::string group_error;
+    for (const auto &actuator_name : group.actuators) {
+      const auto it = actuators.find(actuator_name);
+      if (it == actuators.end()) {
+        group_ok = false;
+        group_error = "missing actuator " + actuator_name;
+        break;
+      }
+      group_actuators.emplace(actuator_name, it->second);
     }
-    const auto index = joint_indices_.at(name);
-    position_[index] = axis.position;
-    velocity_[index] = axis.velocity;
-    effort_[index] = axis.effort;
+    robot_transmission::AxisMap group_joints;
+    if (group_ok) {
+      try {
+        group_joints = model_->actuator_to_joint(group_actuators);
+      } catch (const std::exception &exception) {
+        group_ok = false;
+        group_error = exception.what();
+      }
+    }
+    if (group_ok && group_joints.size() != group.joints.size()) {
+      group_ok = false;
+      group_error = "incomplete joint group output";
+    }
+    if (group_ok) {
+      for (const auto &joint_name : group.joints) {
+        const auto jt = group_joints.find(joint_name);
+        if (jt == group_joints.end() || joint_indices_.count(joint_name) == 0U ||
+            !std::isfinite(jt->second.position) || !std::isfinite(jt->second.velocity) ||
+            !std::isfinite(jt->second.effort)) {
+          group_ok = false;
+          group_error = "invalid or nonfinite joint output";
+          break;
+        }
+      }
+    }
+    if (group_ok) {
+      for (const auto &joint_name : group.joints) {
+        const auto index = joint_indices_.at(joint_name);
+        const auto &axis = group_joints.at(joint_name);
+        position_[index] = axis.position;
+        velocity_[index] = axis.velocity;
+        effort_[index] = axis.effort;
+      }
+    } else {
+      for (const auto &joint_name : group.joints) {
+        const auto index_it = joint_indices_.find(joint_name);
+        if (index_it != joint_indices_.end()) {
+          position_[index_it->second] = invalid;
+          velocity_[index_it->second] = invalid;
+          effort_[index_it->second] = invalid;
+        }
+      }
+      if (mapping_error.empty()) {
+        mapping_error = "transmission feedback mapping failed (" + group.name + "): " + group_error;
+      }
+    }
   }
   last_mapped_motion_seq_ = latest_motion_->seq;
-  return true;
+  if (mapping_error.empty()) {
+    last_mapping_complete_ = true;
+    return true;
+  }
+  last_mapping_complete_ = false;
+  error = mapping_error;
+  if (allow_partial_mapping) {
+    if (node_) {
+      RCLCPP_WARN_THROTTLE(node_->get_logger(), *node_->get_clock(), 5000,
+                           "partial transmission feedback: %s", error.c_str());
+    }
+    return true;
+  }
+  return latch ? fail(error) : false;
 }
 
 hardware_interface::return_type MicroRosSystem::perform_command_mode_switch(
@@ -751,7 +864,9 @@ hardware_interface::return_type MicroRosSystem::perform_command_mode_switch(
   } else if (!motion_claimed && effort_claimed) {
     const auto invalid = std::numeric_limits<double>::quiet_NaN();
     for (std::size_t index = 0; index < info_.joints.size(); ++index) {
-      if (std::isfinite(position_[index])) {
+      const bool keep_gravity_hold =
+        gravity_hold_joint_[index] && std::isfinite(command_position_[index]);
+      if (!keep_gravity_hold && std::isfinite(position_[index])) {
         command_position_[index] = position_[index];
       }
       command_velocity_[index] = 0.0;
@@ -945,6 +1060,7 @@ MicroRosSystem::on_activate(const rclcpp_lifecycle::State &previous_state) {
   session_time_floor_ns_ = 0U;
   motion_seq_ = 0U;
   last_mapped_motion_seq_ = 0U;
+  last_mapping_complete_ = false;
   control_seq_ = 0U;
   // 首次 DDS 发现可能超过 1 秒，运行期各反馈流的保护窗口保持独立。
   std::string last_error;
@@ -957,7 +1073,7 @@ MicroRosSystem::on_activate(const rclcpp_lifecycle::State &previous_state) {
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
     const auto now = Clock::now();
     std::string error;
-    if (control_current(now, false, error) && update_states(now, false, error)) {
+    if (control_current(now, false, error) && update_states(now, false, error, true)) {
       for (std::size_t index = 0; index < info_.joints.size(); ++index) {
         command_position_[index] = position_[index];
         command_velocity_[index] = 0.0;
@@ -994,6 +1110,7 @@ MicroRosSystem::on_deactivate(const rclcpp_lifecycle::State &previous_state) {
   motion_valid_ = false;
   control_valid_ = false;
   last_mapped_motion_seq_ = 0U;
+  last_mapping_complete_ = false;
   return hardware_interface::CallbackReturn::SUCCESS;
 }
 
@@ -1016,7 +1133,7 @@ MicroRosSystem::read(const rclcpp::Time &time, const rclcpp::Duration &period) {
   const auto now = Clock::now();
   std::string error;
   if (!control_current(now, writer_enabled_, error) ||
-      !update_states(now, writer_enabled_, error)) {
+      !update_states(now, writer_enabled_, error, !writer_enabled_)) {
     if (writer_enabled_) {
       return hardware_interface::return_type::ERROR;
     }
@@ -1025,6 +1142,7 @@ MicroRosSystem::read(const rclcpp::Time &time, const rclcpp::Duration &period) {
     std::fill(velocity_.begin(), velocity_.end(), invalid);
     std::fill(effort_.begin(), effort_.end(), invalid);
     last_mapped_motion_seq_ = 0U;
+    last_mapping_complete_ = false;
     armed_ = false;
     return hardware_interface::return_type::OK;
   }
@@ -1077,8 +1195,26 @@ MicroRosSystem::write(const rclcpp::Time &time, const rclcpp::Duration &period) 
     claimed_command_interfaces_.begin(), claimed_command_interfaces_.end(),
     required_command_interfaces_.begin(), required_command_interfaces_.end());
   if (!motion_claimed) {
+    auto hold_group_enabled = [this](std::size_t index) {
+      if (!latest_control_ || gravity_hold_motor_ids_[index].empty()) {
+        return false;
+      }
+      for (const uint16_t motor_id : gravity_hold_motor_ids_[index]) {
+        const auto it = std::find_if(
+          latest_control_->control_states.begin(), latest_control_->control_states.end(),
+          [motor_id](const auto &state) { return state.motor_id == motor_id; });
+        if (it == latest_control_->control_states.end() || !it->policy_enabled) {
+          return false;
+        }
+      }
+      return true;
+    };
     for (std::size_t index = 0; index < info_.joints.size(); ++index) {
-      command_position_[index] = position_[index];
+      const bool hold_position = gravity_hold_joint_[index] &&
+        std::isfinite(command_position_[index]) && hold_group_enabled(index);
+      if (!hold_position) {
+        command_position_[index] = position_[index];
+      }
       command_velocity_[index] = 0.0;
     }
   }

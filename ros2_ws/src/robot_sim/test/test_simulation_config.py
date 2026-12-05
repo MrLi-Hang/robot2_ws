@@ -12,7 +12,7 @@ import yaml
 
 HERE = Path(__file__).parent
 LAUNCH_FILE = HERE.parent / "launch" / "simulation.launch.py"
-MODEL_DIR = HERE.parent.parent / "robot_description" / "models" / "half_body_robot"
+MODEL_DIR = HERE.parent.parent / "robot_description" / "models" / "full_body_robot"
 
 
 def _launch_module():
@@ -24,7 +24,7 @@ def _launch_module():
 
 
 def _bound_simulation(module):
-    motor_driver = MODEL_DIR / "config" / "motor_driver.yaml"
+    motor_driver = MODEL_DIR / "config" / "motor_driver.simulation.yaml"
     specs = module._resolve_motor_specs_path(motor_driver)
     simulation = module._load_simulation(
         MODEL_DIR / "config" / "simulation_topology.yaml")
@@ -37,7 +37,7 @@ def test_motor_sim_config_carries_per_model_torque_quantization(tmp_path):
     simulation, specs = _bound_simulation(module)
     # vcan 场景下驱动侧与模拟器侧共用同一个接口。
     module._write_runtime_configs(
-        simulation, tmp_path, "vcan", "driver_iface", "sim_iface", specs, MODEL_DIR / "config" / "motor_driver.yaml"
+        simulation, tmp_path, "vcan", "driver_iface", "sim_iface", specs, MODEL_DIR / "config" / "motor_driver.simulation.yaml"
     )
     profiles = yaml.safe_load(
         (tmp_path / "motor_sim.yaml").read_text(encoding="utf-8")
@@ -59,14 +59,14 @@ def test_runtime_driver_config_makes_transmission_path_absolute(
     module = _launch_module()
     source_dir = tmp_path / "source"
     source_dir.mkdir()
-    source_driver = source_dir / "motor_driver.yaml"
+    source_driver = source_dir / "motor_driver.simulation.yaml"
     source_transmissions = source_dir / "transmissions.yaml"
     source_transmissions.write_text("transmissions: {}\n", encoding="utf-8")
     source_document = yaml.safe_load(
-        (MODEL_DIR / "config" / "motor_driver.yaml").read_text(encoding="utf-8")
+        (MODEL_DIR / "config" / "motor_driver.simulation.yaml").read_text(encoding="utf-8")
     )
     source_document["motor_hardware"]["motor_specs_file"] = str(
-        module._resolve_motor_specs_path(MODEL_DIR / "config" / "motor_driver.yaml")
+        module._resolve_motor_specs_path(MODEL_DIR / "config" / "motor_driver.simulation.yaml")
     )
     source_document["motor_hardware"]["transmissions_file"] = "transmissions.yaml"
     source_driver.write_text(
@@ -106,14 +106,14 @@ def test_cerb_mit_torque_limit_defaults_to_manufacturer_value(tmp_path):
     τ_ff 会被解码端缩成 45/300。vaxor 没有 MIT 量程，仍为 None。
     """
     module = _launch_module()
-    motor_driver = MODEL_DIR / "config" / "motor_driver.yaml"
+    motor_driver = MODEL_DIR / "config" / "motor_driver.simulation.yaml"
     specs = module._resolve_motor_specs_path(motor_driver)
     document = yaml.safe_load(motor_driver.read_text(encoding="utf-8"))
     for motor in document["motor_hardware"]["motors"].values():
         parameters = motor.setdefault("parameters", {})
         if str(motor.get("type", "")).startswith("cerb"):
             parameters.pop("mit_torque_limit_nm", None)
-    missing = tmp_path / "motor_driver.yaml"
+    missing = tmp_path / "motor_driver.simulation.yaml"
     missing.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
 
     simulation = module._load_simulation(
@@ -140,12 +140,12 @@ def test_cerb_explicit_invalid_mit_torque_limit_fails_fast(tmp_path, invalid):
     给出该参数即表示配置错误（只有缺省才回落 300），错误须点名参数与电机。
     """
     module = _launch_module()
-    motor_driver = MODEL_DIR / "config" / "motor_driver.yaml"
+    motor_driver = MODEL_DIR / "config" / "motor_driver.simulation.yaml"
     specs = module._resolve_motor_specs_path(motor_driver)
     document = yaml.safe_load(motor_driver.read_text(encoding="utf-8"))
     document["motor_hardware"]["motors"]["arm_joint1"].setdefault("parameters", {})[
         "mit_torque_limit_nm"] = invalid
-    broken = tmp_path / "motor_driver.yaml"
+    broken = tmp_path / "motor_driver.simulation.yaml"
     broken.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
 
     simulation = module._load_simulation(
@@ -187,7 +187,7 @@ def test_all_mit_scales_reach_both_simulator_backends(tmp_path, field, expected)
     cerb = [m for m in simulation["motors"] if m["protocol"] == "cerb"]
     assert all(m[field] == expected for m in cerb)
     module._write_runtime_configs(
-        simulation, tmp_path, "vcan", "unused", "unused", specs, MODEL_DIR / "config" / "motor_driver.yaml")
+        simulation, tmp_path, "vcan", "unused", "unused", specs, MODEL_DIR / "config" / "motor_driver.simulation.yaml")
     profiles = yaml.safe_load((tmp_path / "motor_sim.yaml").read_text())[
         "motor_simulation"]["profiles"]
     assert profiles["cerb_r48"][field] == expected
@@ -200,7 +200,7 @@ def test_all_mit_scales_reach_both_simulator_backends(tmp_path, field, expected)
 ])
 def test_missing_gain_mapping_uses_manufacturer_confirmed_defaults(tmp_path: Path, field: str, expected: float) -> None:
     module = _launch_module()
-    motor_driver = MODEL_DIR / "config" / "motor_driver.yaml"
+    motor_driver = MODEL_DIR / "config" / "motor_driver.simulation.yaml"
     specs = yaml.safe_load(module._resolve_motor_specs_path(motor_driver).read_text())
     for motor_type in specs["motor_types"].values():
         motor_type.get("parameters", {}).pop(field, None)
@@ -219,11 +219,11 @@ def test_missing_gain_mapping_uses_manufacturer_confirmed_defaults(tmp_path: Pat
 ])
 def test_per_node_scale_override_does_not_overwrite_shared_profile(tmp_path, field, value):
     module = _launch_module()
-    motor_driver = MODEL_DIR / "config" / "motor_driver.yaml"
+    motor_driver = MODEL_DIR / "config" / "motor_driver.simulation.yaml"
     specs = module._resolve_motor_specs_path(motor_driver)
     document = yaml.safe_load(motor_driver.read_text())
     document["motor_hardware"]["motors"]["arm_joint1"].setdefault("parameters", {})[field] = value
-    custom = tmp_path / "motor_driver.yaml"
+    custom = tmp_path / "motor_driver.simulation.yaml"
     custom.write_text(yaml.safe_dump(document))
     simulation = module._load_simulation(MODEL_DIR / "config" / "simulation_topology.yaml")
     bound = module._bind_motor_topology(simulation, custom, specs)
@@ -242,7 +242,7 @@ def test_motor_sim_config_carries_bus_transport_and_endpoint(tmp_path):
     module = _launch_module()
     simulation, specs = _bound_simulation(module)
     module._write_runtime_configs(
-        simulation, tmp_path, "vcan", "robot_vcan0", "robot_vcan0", specs, MODEL_DIR / "config" / "motor_driver.yaml"
+        simulation, tmp_path, "vcan", "robot_vcan0", "robot_vcan0", specs, MODEL_DIR / "config" / "motor_driver.simulation.yaml"
     )
     document = yaml.safe_load(
         (tmp_path / "motor_sim.yaml").read_text(encoding="utf-8")
@@ -294,13 +294,13 @@ def test_motor_sim_config_endpoint_is_the_simulator_side_not_the_driver_side(tmp
     module = _launch_module()
     simulation, specs = _bound_simulation(module)
     module._write_runtime_configs(
-        simulation, tmp_path, "vcan", "driver_iface", "sim_iface", specs, MODEL_DIR / "config" / "motor_driver.yaml"
+        simulation, tmp_path, "vcan", "driver_iface", "sim_iface", specs, MODEL_DIR / "config" / "motor_driver.simulation.yaml"
     )
     sim = yaml.safe_load(
         (tmp_path / "motor_sim.yaml").read_text(encoding="utf-8")
     )["motor_simulation"]
     driver = yaml.safe_load(
-        (tmp_path / "motor_driver.yaml").read_text(encoding="utf-8")
+        (tmp_path / "motor_driver.simulation.yaml").read_text(encoding="utf-8")
     )["motor_hardware"]
 
     assert sim["buses"][0]["endpoint"] == "sim_iface"
@@ -312,7 +312,7 @@ def test_motor_sim_config_timing_defaults_stay_on_legacy_cadence(tmp_path):
     module = _launch_module()
     simulation, specs = _bound_simulation(module)
     module._write_runtime_configs(
-        simulation, tmp_path, "vcan", "driver_iface", "sim_iface", specs, MODEL_DIR / "config" / "motor_driver.yaml"
+        simulation, tmp_path, "vcan", "driver_iface", "sim_iface", specs, MODEL_DIR / "config" / "motor_driver.simulation.yaml"
     )
     timing = yaml.safe_load(
         (tmp_path / "motor_sim.yaml").read_text(encoding="utf-8")
@@ -327,14 +327,14 @@ def test_motor_sim_config_timing_defaults_stay_on_legacy_cadence(tmp_path):
 def test_motor_sim_config_sdo_overrides_are_real_hardware_power_on_values(tmp_path):
     """sdo_overrides 本增量没有输入通路，写出的必须是真机初值本身。
 
-    它不能被写成"从拓扑取"的样子：拓扑、motor_driver.yaml 与 launch 参数都不声明
+    它不能被写成"从拓扑取"的样子：拓扑、motor_driver.simulation.yaml 与 launch 参数都不声明
     这两个键，`motor.get(...)` 恒等缺省值，却让生成的 YAML 看起来像有权威来源。
     通路随 SDO 从站增量一起接（ADR §6 的「保护被关掉」场景）。
     """
     module = _launch_module()
     simulation, specs = _bound_simulation(module)
     module._write_runtime_configs(
-        simulation, tmp_path, "vcan", "driver_iface", "sim_iface", specs, MODEL_DIR / "config" / "motor_driver.yaml"
+        simulation, tmp_path, "vcan", "driver_iface", "sim_iface", specs, MODEL_DIR / "config" / "motor_driver.simulation.yaml"
     )
     document = yaml.safe_load(
         (tmp_path / "motor_sim.yaml").read_text(encoding="utf-8")
@@ -355,7 +355,7 @@ def test_motor_sim_config_carries_cerb_device_identity_and_sdo_defaults(tmp_path
     module = _launch_module()
     simulation, specs = _bound_simulation(module)
     module._write_runtime_configs(
-        simulation, tmp_path, "vcan", "driver_iface", "sim_iface", specs, MODEL_DIR / "config" / "motor_driver.yaml"
+        simulation, tmp_path, "vcan", "driver_iface", "sim_iface", specs, MODEL_DIR / "config" / "motor_driver.simulation.yaml"
     )
     profiles = yaml.safe_load(
         (tmp_path / "motor_sim.yaml").read_text(encoding="utf-8")
@@ -386,7 +386,7 @@ def test_trial_hil_runtime_uses_separate_simulation_mapping(tmp_path):
     transmission = Model.load(str(runtime))
     assert transmission.groups[0].position_dependent
     assert len(transmission.actuator_ids) == 7
-    source = yaml.safe_load((model / 'config/motor_driver.yaml').read_text())['motor_hardware']
+    source = yaml.safe_load((model / 'config/motor_driver.simulation.yaml').read_text())['motor_hardware']
     assert 'buses' not in source
     assert all('command' not in m for m in source['motors'].values())
 
@@ -413,7 +413,7 @@ def test_trial_hil_default_launch_selects_simulation_config(tmp_path, monkeypatc
         if isinstance(action, DeclareLaunchArgument):
             action.execute(context)
     module.launch_simulation(context)
-    hardware = yaml.safe_load((runtime / 'motor_driver.yaml').read_text())['motor_hardware']
+    hardware = yaml.safe_load((runtime / 'motor_driver.simulation.yaml').read_text())['motor_hardware']
     assert len(hardware['motors']) == 7
     assert hardware['buses']['arm']['interface'] == 'can0'
     assert Path(hardware['transmissions_file']).resolve() == (
@@ -433,7 +433,7 @@ def test_multichannel_backend_launch_passes_routes_without_plant_dependency(tmp_
     monkeypatch.setattr(module.tempfile, 'mkdtemp', lambda **kwargs: str(runtime))
     rows = [{'bus': 0, 'transport': 'usbcanfd', 'device': 0, 'channel': 0, 'ids': '*'}]
     context = LaunchContext()
-    context.launch_configurations.update(dict(model='half_body_robot', backend='gazebo',
+    context.launch_configurations.update(dict(model='full_body_robot', backend='gazebo',
         controller_mode='firmware', simulator_only='true', transport='multi',
         sim_channels_json=json.dumps(rows), start_web_host='false',
         start_micro_ros_agent='false', start_host_control='false'))
@@ -460,7 +460,7 @@ def test_motor_backend_can_attach_to_a_separate_plant(tmp_path, monkeypatch, bri
     runtime = tmp_path / 'runtime'; runtime.mkdir()
     monkeypatch.setattr(module.tempfile, 'mkdtemp', lambda **kwargs: str(runtime))
     context = LaunchContext()
-    context.launch_configurations.update(dict(model='half_body_robot', backend='gazebo',
+    context.launch_configurations.update(dict(model='full_body_robot', backend='gazebo',
         controller_mode='firmware', simulator_only='true', transport='multi',
         bridge_plant=str(bridge_plant).lower(),
         sim_channels_json='[{"bus":0,"transport":"usbcanfd","device":0,"channel":0,"ids":"*"}]',
@@ -515,7 +515,7 @@ def test_full_body_hil_launch_uses_position_inputs_and_cad_types(tmp_path, monke
 
 def test_multibus_firmware_keeps_all_logical_buses_for_transmission(tmp_path):
     module = _launch_module()
-    original = MODEL_DIR / 'config/motor_driver.yaml'
+    original = MODEL_DIR / 'config/motor_driver.simulation.yaml'
     simulation, specs = _bound_simulation(module)
     source = yaml.safe_load(original.read_text())
     hardware = source['motor_hardware']

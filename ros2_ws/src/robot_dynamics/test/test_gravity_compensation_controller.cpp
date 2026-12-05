@@ -192,14 +192,31 @@ TEST_F(GravityControllerTest, SupportsOvercompensationOverridesAndLockedJoints) 
 }
 
 TEST_F(GravityControllerTest, DisabledUnsupportedOrIncompleteModelsDoNotBlockOtherControllers) {
-  for (auto joints : {std::vector<std::string>{"shoulder"},
-                       std::vector<std::string>{"elbow", "shoulder", "unknown"}}) {
+  {
+    const std::vector<std::string> joints{"elbow", "shoulder", "unknown"};
     auto controller = configured(false, 1.0, joints);
     const auto result = controller->get_node()->set_parameters_atomically(
       {rclcpp::Parameter("enabled", true)});
     EXPECT_FALSE(result.successful);
     EXPECT_FALSE(result.reason.empty());
     configured(true, 1.0, joints, "gravity_controller.urdf", CallbackReturn::ERROR);
+  }
+  {
+    auto controller = std::make_unique<Controller>();
+    rclcpp::NodeOptions options;
+    options.parameter_overrides({
+      rclcpp::Parameter("joints", std::vector<std::string>{"shoulder", "elbow"}),
+      rclcpp::Parameter("ignored_joints", std::vector<std::string>{"shoulder", "elbow"}),
+      rclcpp::Parameter("urdf_file",
+                        std::string(TEST_SOURCE_DIR) + "/test/fixtures/gravity_controller.urdf"),
+      rclcpp::Parameter("enabled", false),
+      rclcpp::Parameter("effort_gain", 1.0)});
+    ASSERT_EQ(controller->init("gravity_controller_all_ignored_test", "", options), Return::OK);
+    ASSERT_EQ(controller->on_configure(rclcpp_lifecycle::State()), CallbackReturn::SUCCESS);
+    const auto result = controller->get_node()->set_parameters_atomically(
+      {rclcpp::Parameter("enabled", true)});
+    EXPECT_FALSE(result.successful);
+    EXPECT_FALSE(result.reason.empty());
   }
   auto controller = configured(false, 1.0, {"joint_1", "joint_2", "joint_3", "joint_aux"},
                                "planar_arm.urdf");
@@ -275,20 +292,20 @@ TEST_F(GravityControllerTest, SupportsSingleArmAndSingleLegSubtreesWithClosedFor
                "branched_robot.urdf");
   }
 
-  // Single-joint incomplete branch (0 eligible joints) must configure when disabled,
-  // reject enable, and fail when configured enabled.
+  // Proximal joint with missing distal joint evaluates missing distal joint at neutral zero.
   {
-    const std::vector<std::string> incomplete{"left_arm_shoulder"};
-    auto controller = configured(false, 1.0, incomplete, "branched_robot.urdf");
-    const auto result = controller->get_node()->set_parameters_atomically(
-      {rclcpp::Parameter("enabled", true)});
-    EXPECT_FALSE(result.successful);
-    EXPECT_NE(result.reason.find("missing descendant"), std::string::npos);
-    configured(true, 1.0, incomplete, "branched_robot.urdf", CallbackReturn::ERROR);
+    const std::vector<std::string> names{"left_arm_shoulder"};
+    std::vector<double> pos{0.4}, eff;
+    auto controller = configured(true, 1.0, names, "branched_robot.urdf");
+    assign_subset(*controller, names, pos, eff);
+    ASSERT_EQ(controller->on_activate(rclcpp_lifecycle::State()), CallbackReturn::SUCCESS);
+    ASSERT_EQ(update(*controller), Return::OK);
+    const double shoulder_with_zero_elbow = -9.81 * (std::cos(0.4) + 0.125 * std::cos(0.4));
+    EXPECT_NEAR(eff[0], shoulder_with_zero_elbow, 1e-12);
   }
 
-  // Mixed valid + incomplete branches: eligible joints get exact gravity torques,
-  // while incomplete-subtree joints output 0.0 without blocking the rest.
+  // Partial branches with missing distal/sibling joints: all controlled scalar joints
+  // remain eligible and evaluate unmeasured joints at neutral zero.
   {
     const std::vector<std::string> names{"waist", "left_leg_hip", "left_leg_knee"};
     std::vector<double> pos{0.25, 0.4, -0.2}, eff;
@@ -296,13 +313,14 @@ TEST_F(GravityControllerTest, SupportsSingleArmAndSingleLegSubtreesWithClosedFor
     assign_subset(*controller, names, pos, eff);
     ASSERT_EQ(controller->on_activate(rclcpp_lifecycle::State()), CallbackReturn::SUCCESS);
     ASSERT_EQ(update(*controller), Return::OK);
-    // waist is missing right_leg_* so it outputs 0.0; left_leg_* is evaluated at waist=0.25.
-    EXPECT_DOUBLE_EQ(eff[0], 0.0);
+    // right_leg_* is unmeasured (0.0); left_leg_* is evaluated at waist=0.25.
     const double q_hip_world = 0.25 + 0.4;
     const double q_knee_world = q_hip_world - 0.2;
     const double knee = -9.81 * 0.5 * 0.25 * std::cos(q_knee_world);
     const double hip = -9.81 * (1.0 * 0.5 * std::cos(q_hip_world) +
                                 0.5 * (1.0 * std::cos(q_hip_world) + 0.25 * std::cos(q_knee_world)));
+    const double waist = -9.81 * 1.925 * std::cos(0.25) + hip;
+    EXPECT_NEAR(eff[0], waist, 1e-12);
     EXPECT_NEAR(eff[1], hip, 1e-12);
     EXPECT_NEAR(eff[2], knee, 1e-12);
   }
@@ -315,7 +333,8 @@ TEST_F(GravityControllerTest, SupportsSingleArmAndSingleLegSubtreesWithClosedFor
     assign_subset(*controller, names, pos, eff);
     ASSERT_EQ(controller->on_activate(rclcpp_lifecycle::State()), CallbackReturn::SUCCESS);
     ASSERT_EQ(update(*controller), Return::OK);
-    EXPECT_DOUBLE_EQ(eff[0], 0.0);
+    const double left_shoulder = -9.81 * (std::cos(0.3) + 0.125 * std::cos(0.3));
+    EXPECT_NEAR(eff[0], left_shoulder, 1e-12);
     const double elbow = -9.81 * 0.5 * 0.25 * std::cos(0.2);
     const double shoulder = -9.81 * (std::cos(0.4) + 0.125 * std::cos(0.2));
     EXPECT_NEAR(eff[1], shoulder, 1e-12);
@@ -368,6 +387,28 @@ TEST_F(GravityControllerTest, SupportsSingleArmAndSingleLegSubtreesWithClosedFor
     const double shoulder_with_zero_elbow = -9.81 * (std::cos(0.4) + 0.125 * std::cos(0.4));
     EXPECT_NEAR(eff[0], shoulder_with_zero_elbow, 1e-12);
   }
+}
+
+TEST_F(GravityControllerTest, AppliesStartupPerJointEffortGainsOnConfigure) {
+  auto controller = std::make_unique<Controller>();
+  rclcpp::NodeOptions options;
+  options.parameter_overrides({
+    rclcpp::Parameter("joints", joints_),
+    rclcpp::Parameter("urdf_file",
+                      std::string(TEST_SOURCE_DIR) + "/test/fixtures/gravity_controller.urdf"),
+    rclcpp::Parameter("enabled", true),
+    rclcpp::Parameter("effort_gain", 1.0),
+    rclcpp::Parameter("joint_effort_gains.shoulder", 0.4),
+    rclcpp::Parameter("joint_effort_gains.elbow", 0.5)});
+  ASSERT_EQ(controller->init("gravity_controller_startup_gains_test", "", options), Return::OK);
+  ASSERT_EQ(controller->on_configure(rclcpp_lifecycle::State()), CallbackReturn::SUCCESS);
+  assign(*controller);
+  ASSERT_EQ(controller->on_activate(rclcpp_lifecycle::State()), CallbackReturn::SUCCESS);
+  ASSERT_EQ(update(*controller), Return::OK);
+  const double elbow = -9.81 * 0.5 * 0.25 * std::cos(0.2);
+  const double shoulder = -9.81 * (std::cos(0.4) + 0.125 * std::cos(0.2));
+  EXPECT_NEAR(shoulder_effort_, 0.4 * shoulder, 1e-12);
+  EXPECT_NEAR(elbow_effort_, 0.5 * elbow, 1e-12);
 }
 
 TEST_F(GravityControllerTest, PluginIsDiscoverable) {

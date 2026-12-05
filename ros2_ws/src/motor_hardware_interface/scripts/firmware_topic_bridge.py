@@ -75,7 +75,7 @@ def main():  # pragma: no cover - 需要 ROS 环境
             self.status_pub = self.create_publisher(String, '/robot_transmission/status', status_qos)
             self.create_timer(1., self.publish_status)
             self.create_subscription(MotorSystemState, '/motor/state',
-                                     self.on_system_state, 10)
+                                     self.on_system_state, stream_qos())
 
             self.js_pub = self.create_publisher(
                 JointState, self.get_parameter('joint_state_topic').value, 10)

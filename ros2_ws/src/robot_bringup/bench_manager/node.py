@@ -34,6 +34,7 @@ from rcl_interfaces.srv import SetParametersAtomically
 from rcl_interfaces.msg import SetParametersResult
 from rclpy.lifecycle import LifecycleNode, TransitionCallbackReturn
 from rclpy.parameter import Parameter
+from rclpy.qos import qos_profile_sensor_data
 from std_msgs.msg import String, Empty
 from can_bridge_msgs.msg import MotorSystemState
 
@@ -177,7 +178,8 @@ class BenchManager(LifecycleNode):
         self._status_pub = self.create_publisher(String, '/bench/status', 10)
         self._feedback_stop_pub = self.create_publisher(Empty, '/control/stop', 10)
         self._feedback_inventory_sub = self.create_subscription(
-            MotorSystemState, '/motor/state', self._feedback_inventory.observe, 10)
+            MotorSystemState, '/motor/state', self._feedback_inventory.observe,
+            qos_profile_sensor_data)
         self._control_status_sub = self.create_subscription(
             String, '/control/status', self._on_control_status, 10)
         for srv_type, name, callback in (

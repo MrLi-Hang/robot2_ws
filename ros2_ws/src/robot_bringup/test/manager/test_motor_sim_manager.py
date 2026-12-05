@@ -44,7 +44,7 @@ def _manager(
     systemd: FakeSystemd,
     can: tuple[dict[str, Any], ...] = (),
     serial: tuple[dict[str, Any], ...] = (),
-    models: tuple[str, ...] = ('half_body_robot',),
+    models: tuple[str, ...] = ('full_body_robot',),
     ready_probe: Any = lambda _path: {'ok': True},
     **kwargs: Any,
 ) -> MotorSimProcessManager:
@@ -60,7 +60,7 @@ def _manager(
 
 def _request(**overrides: Any) -> dict[str, Any]:
     request: dict[str, Any] = {
-        'model': 'half_body_robot',
+        'model': 'full_body_robot',
         'transport': 'slcan',
         'sim_tty': '',
         'physical_bus_isolated': True,
@@ -343,7 +343,7 @@ def test_multichannel_backend_validates_and_forwards_routes():
     systemd = _systemd()
     manager = MotorSimProcessManager(
         can_provider=lambda: [], serial_provider=lambda: [],
-        model_provider=lambda: ['half_body_robot'],
+        model_provider=lambda: ['full_body_robot'],
         usbcanfd_provider=lambda: [{'index': 0, 'accessible': True}],
         systemd=SystemdUnits(runner=systemd),
         ready_probe=lambda _path: {'ok': True})
@@ -357,7 +357,7 @@ def test_multichannel_backend_validates_and_forwards_routes():
     encoded = next(x for x in _exec_start(systemd) if x.startswith('sim_channels_json:='))
     assert json.loads(encoded.split(':=', 1)[1]) == channels
     assert hil_motor_backend_request({'controller_mode': 'firmware', 'transport': 'multi',
-        'model': 'half_body_robot', 'sim_channels_json': json.dumps(channels),
+        'model': 'full_body_robot', 'sim_channels_json': json.dumps(channels),
         'physical_bus_isolated': True})['sim_channels_json'] == json.dumps(channels)
 
 
@@ -365,7 +365,7 @@ def test_multichannel_rejects_inaccessible_usb_before_start():
     systemd = _systemd()
     manager = MotorSimProcessManager(
         can_provider=lambda: [], serial_provider=lambda: [],
-        model_provider=lambda: ['half_body_robot'],
+        model_provider=lambda: ['full_body_robot'],
         usbcanfd_provider=lambda: [{'index': 0, 'accessible': False}],
         systemd=SystemdUnits(runner=systemd),
         ready_probe=lambda _path: {'ok': True})
@@ -379,7 +379,7 @@ def test_multichannel_backend_accepts_channels_without_manual_ids():
     systemd = _systemd()
     manager = MotorSimProcessManager(
         can_provider=lambda: [], serial_provider=lambda: [],
-        model_provider=lambda: ['half_body_robot'],
+        model_provider=lambda: ['full_body_robot'],
         usbcanfd_provider=lambda: [{'index': 0, 'accessible': True}],
         systemd=SystemdUnits(runner=systemd),
         ready_probe=lambda _path: {'ok': True})

@@ -1,8 +1,7 @@
 """启动 Ignition Gazebo 仿真：空世界 + 生成模型 + gz_ros2_control 控制器。
 
-模型由 `model:=` 选择（`models/<模型名>/`），默认 `half_body_robot`。
-控制方式（启动完成后；命令个数 = 该模型 `arm_effort_controller` 的关节数，
-half_body_robot 是 18 个 = joint_link1..9 → joint_link1.1..9.9）：
+模型由 `model:=` 选择（`models/<模型名>/`），默认 `full_body_robot`。
+控制方式（启动完成后；命令个数 = 该模型 `arm_effort_controller` 的关节数）：
 
   ros2 topic pub --once /arm_effort_controller/commands \\
     std_msgs/msg/Float64MultiArray "{data: [1.0, 0.0, 0.0, 0.0]}"
@@ -96,9 +95,7 @@ def generate_launch_description():
         output="screen",
         arguments=["/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock"],
     )
-    # spawn_z 默认 0.0：默认模型 half_body_robot 的 base_link 网格
-    # z ∈ [0.0000, 0.7029]，零位下全模型最低点恰为 z = 0.000000，故无需抬起。
-    # 换模型要重新核这个值。
+    # spawn_z 默认 0.0；换模型时按需调整。
     spawn_robot = Node(
         package="ros_gz_sim",
         executable="create",
@@ -139,7 +136,7 @@ def generate_launch_description():
         [
             DeclareLaunchArgument(
                 "model",
-                default_value="half_body_robot",
+                default_value="full_body_robot",
                 description="models/ 下的模型目录名",
             ),
             DeclareLaunchArgument(

@@ -516,8 +516,8 @@
     <position name="waist_flange_minus_x" joint="waist_flange_minus_x" ctrlrange="-3.141592653589793 3.141592653589793" ctrllimited="true" />
     <position name="hips_flange_plus_x" joint="hips_flange_plus_x" ctrlrange="-3.141592653589793 3.141592653589793" ctrllimited="true" />
     <position name="hips_flange_minus_x" joint="hips_flange_minus_x" ctrlrange="-3.141592653589793 3.141592653589793" ctrllimited="true" />
-    <position name="left_shoulder_axis_1_direct" joint="left_scapula_yaw" ctrlrange="-3.141592653589793 3.141592653589793" ctrllimited="true" />
     <position name="left_shoulder_flange_linkage" joint="left_shoulder_flange_linkage" ctrlrange="-3.141592653589793 3.141592653589793" ctrllimited="true" />
+    <position name="left_shoulder_axis_1_direct" joint="left_scapula_yaw" ctrlrange="-3.141592653589793 3.141592653589793" ctrllimited="true" />
     <position name="motor_08" joint="left_shoulder_pitch" ctrlrange="-3.141592653589793 3.141592653589793" ctrllimited="true" />
     <position name="motor_09" joint="left_shoulder_roll" ctrlrange="-3.141592653589793 3.141592653589793" ctrllimited="true" />
     <position name="motor_10" joint="left_shoulder_yaw" ctrlrange="-3.141592653589793 3.141592653589793" ctrllimited="true" />
@@ -525,8 +525,8 @@
     <position name="motor_12" joint="left_forearm_yaw" ctrlrange="-3.141592653589793 3.141592653589793" ctrllimited="true" />
     <position name="left_wrist_flange_proximal" joint="left_wrist_flange_proximal" ctrlrange="-3.141592653589793 3.141592653589793" ctrllimited="true" />
     <position name="left_wrist_flange_distal" joint="left_wrist_flange_distal" ctrlrange="-3.141592653589793 3.141592653589793" ctrllimited="true" />
-    <position name="right_shoulder_axis_1_direct" joint="right_scapula_yaw" ctrlrange="-3.141592653589793 3.141592653589793" ctrllimited="true" />
     <position name="right_shoulder_flange_linkage" joint="right_shoulder_flange_linkage" ctrlrange="-3.141592653589793 3.141592653589793" ctrllimited="true" />
+    <position name="right_shoulder_axis_1_direct" joint="right_scapula_yaw" ctrlrange="-3.141592653589793 3.141592653589793" ctrllimited="true" />
     <position name="motor_17" joint="right_shoulder_pitch" ctrlrange="-3.141592653589793 3.141592653589793" ctrllimited="true" />
     <position name="motor_18" joint="right_shoulder_roll" ctrlrange="-3.141592653589793 3.141592653589793" ctrllimited="true" />
     <position name="motor_19" joint="right_shoulder_yaw" ctrlrange="-3.141592653589793 3.141592653589793" ctrllimited="true" />

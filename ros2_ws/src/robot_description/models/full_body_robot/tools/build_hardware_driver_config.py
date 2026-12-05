@@ -20,8 +20,59 @@ import build_hil_config as hil  # noqa: E402
 
 # Hardware-calibrated right-arm anchors used to sanity-check CAD CW derivation.
 CALIBRATED_DIRECT_ANCHORS: dict[str, int] = {
+    'left_shoulder_pitch': 1,
+    'right_elbow_pitch': 1,
+}
+
+# Hardware-confirmed mounting overrides where CAD geometry has inverted motor orientation.
+# Hardware testing confirmed both left_hip_roll (motor_25) and right_hip_roll (motor_32)
+# have CW actuator_reduction = 1.
+# Real robot also mounts left_shoulder_roll and right_shoulder_roll with output flange plates
+# facing -X (rearward), opposite to the CAD model (+X forward).
+HARDWARE_DIRECT_SIGN_OVERRIDES: dict[str, int] = {
+    'left_hip_roll': 1,
+    'left_shoulder_roll': -1,
     'right_shoulder_roll': -1,
-    'right_elbow_pitch': -1,
+    'right_hip_roll': 1,
+}
+
+# Hardware-confirmed differential motor mounting overrides where real motor CW direction
+# is opposite to CAD housing inference.
+HARDWARE_DIFF_SIGN_OVERRIDES: dict[tuple[str, int], int] = {
+    ('left_shoulder', 1): -1,  # motor_06 (left_scapula_roll)
+    ('right_shoulder', 1): 1,  # motor_15 (right_scapula_roll)
+}
+
+# Temporarily disabled coupled groups on real hardware (motor_03 fault -> disable waist group).
+DISABLED_GROUPS: list[str] = ['waist']
+
+GRAVITY_EXCLUDED_MOTOR_IDS: list[int] = [1, 2, 3, 4, 5, 6, 7, 13, 14, 15, 16, 22, 23]
+
+GRAVITY_JOINT_EFFORT_GAINS: dict[str, float] = {
+    'left_shoulder_pitch': 0.4,
+    'left_shoulder_roll': 0.4,
+    'left_shoulder_yaw': 0.4,
+    'left_elbow_pitch': 0.4,
+    'left_forearm_yaw': 0.4,
+    'right_shoulder_pitch': 0.4,
+    'right_shoulder_roll': 0.4,
+    'right_shoulder_yaw': 0.4,
+    'right_elbow_pitch': 0.4,
+    'right_forearm_yaw': 0.4,
+    'left_hip_pitch': 0.5,
+    'left_hip_roll': 0.5,
+    'left_hip_yaw': 0.5,
+    'left_knee_pitch': 0.5,
+    'left_shank_yaw': 0.5,
+    'left_ankle_pitch': 0.5,
+    'left_ankle_roll': 0.5,
+    'right_hip_pitch': 0.5,
+    'right_hip_roll': 0.5,
+    'right_hip_yaw': 0.5,
+    'right_knee_pitch': 0.5,
+    'right_shank_yaw': 0.5,
+    'right_ankle_pitch': 0.5,
+    'right_ankle_roll': 0.5,
 }
 
 DIFF_REF_LINKS: dict[str, str] = {
@@ -70,9 +121,9 @@ def compute_direct_cw_signs(urdf_path: Path) -> dict[str, int]:
     """Determine CW actuator_reduction (-1 or +1) from CAD motor stator vs rotor/output geometry.
 
     URDF joints follow the right-hand rule (+axis). Looking down the outward motor shaft
-    (from stator toward output rotor/hub), CW is opposite +shaft:
-      shaft along +eff_ax -> CW = -1
-      shaft along -eff_ax -> CW = +1
+    (from stator toward output rotor/hub), by the right-hand rule CW aligns with +shaft:
+      shaft along +eff_ax -> CW = +1
+      shaft along -eff_ax -> CW = -1
     """
     root = ET.parse(urdf_path).getroot()
     frames = _urdf_world_frames(root)
@@ -125,7 +176,7 @@ def compute_direct_cw_signs(urdf_path: Path) -> dict[str, int]:
             r_mid = 0.5 * float(near.min() + near.max())
             if abs(r_mid - s_mid) < 2e-3:
                 raise ValueError(f'{jn}: ambiguous stator/rotor axial separation ({r_mid - s_mid:.4f} m)')
-            signs[jn] = -1 if r_mid > s_mid else 1
+            signs[jn] = 1 if r_mid > s_mid else -1
         else:
             if 'hip_roll' not in jn and 'ankle_roll' not in jn:
                 continue
@@ -154,11 +205,15 @@ def compute_direct_cw_signs(urdf_path: Path) -> dict[str, int]:
             c_med = _cyl_med(c_w)
             if abs(c_med - p_med) < 2e-3:
                 raise ValueError(f'{jn}: ambiguous cylinder separation ({c_med - p_med:.4f} m)')
-            signs[jn] = -1 if c_med > p_med else 1
+            signs[jn] = 1 if c_med > p_med else -1
 
     for anchor, expected in CALIBRATED_DIRECT_ANCHORS.items():
         if signs.get(anchor) != expected:
             raise AssertionError(f'Anchor mismatch for {anchor}: computed {signs.get(anchor)}, expected {expected}')
+    for jn, override_sign in HARDWARE_DIRECT_SIGN_OVERRIDES.items():
+        if jn not in signs:
+            raise KeyError(f'Override joint {jn} not found in computed direct signs')
+        signs[jn] = override_sign
     return signs
 
 
@@ -197,9 +252,15 @@ def compute_differential_cw_signs(urdf_path: Path, mjcf_root: ET.Element, motor_
             h_med = float(np.median(near))
             if abs(h_med) < 2e-3:
                 raise ValueError(f'{gname}/{m_name}: ambiguous housing median ({h_med:.4f} m)')
-            # Stator housing on -ax side means output shaft/crank faces +ax -> CW = -1
-            g_signs.append(-1 if h_med < 0.0 else 1)
+            # Stator housing on -ax side means output shaft/crank faces +ax -> CW = +1
+            g_signs.append(1 if h_med < 0.0 else -1)
         diff_signs[gname] = (g_signs[0], g_signs[1])
+    for (gname, idx), override_sign in HARDWARE_DIFF_SIGN_OVERRIDES.items():
+        if gname not in diff_signs:
+            raise KeyError(f'Override differential group {gname} not found')
+        pair = list(diff_signs[gname])
+        pair[idx] = override_sign
+        diff_signs[gname] = (pair[0], pair[1])
     return diff_signs
 
 
@@ -249,6 +310,9 @@ def main() -> None:
             'motor_specs_file': os.path.relpath(specs_path, MODEL / 'config'),
             'transmissions_file': 'transmissions.yaml',
             'coupled_limits_file': 'coupled_limits.yaml',
+            **({'disabled_groups': list(DISABLED_GROUPS)} if DISABLED_GROUPS else {}),
+            'gravity_excluded_motor_ids': list(GRAVITY_EXCLUDED_MOTOR_IDS),
+            'gravity_joint_effort_gains': dict(GRAVITY_JOINT_EFFORT_GAINS),
             'buses': {
                 'arm': {
                     'transport': 'serial_slcan',

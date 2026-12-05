@@ -59,7 +59,9 @@ class FeedbackInventory:
         if not 0 <= now-self.received <= .3 or not -20_000_000 <= age <= 300_000_000:
             return [], message.session_id
         return sorted(state.motor_id for state in message.control_states
-                      if state.online and state.state_age_ms + max(0, age)/1_000_000 < 300), message.session_id
+                      if state.online
+                      and state.control_lifecycle not in (1, 10)
+                      and state.state_age_ms + max(0, age)/1_000_000 < 300), message.session_id
 
     def faulted(self, now_ns=None, now=None):
         now_ns = time.time_ns() if now_ns is None else now_ns

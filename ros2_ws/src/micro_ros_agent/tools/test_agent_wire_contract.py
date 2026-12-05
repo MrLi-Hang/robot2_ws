@@ -62,7 +62,7 @@ class AgentWireContractTest(unittest.TestCase):
             cls = self.require_msg(name)
             value = maximum_message(cls)
             data = serialize_message(value)
-            limit = best_effort if name in ('MotorCommandArray', 'MotorMotionStateArray') else reliable
+            limit = best_effort if name in ('MotorCommandArray', 'MotorMotionStateArray', 'MotorSystemState') else reliable
             with self.subTest(message=name, size=len(data), limit=limit):
                 self.assertLessEqual(len(data), limit)
                 recovered = deserialize_message(data, cls)

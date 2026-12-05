@@ -32,7 +32,7 @@
     </visual>
   </link>
   <joint name="waist_roll" type="revolute">
-    <limit lower="-0.244346" upper="0.226893" effort="0" velocity="0" />
+    <limit lower="-0.314159" upper="0.279253" effort="0" velocity="0" />
     <parent link="waist_roll" />
     <child link="waist_pitch" />
     <origin xyz="-0 -0 -0" rpy="1.5707963247949 5.5511151231258e-17 1.5707963407949" />
@@ -55,7 +55,7 @@
     </visual>
   </link>
   <joint name="waist_pitch" type="revolute">
-    <limit lower="-0.279253" upper="0.523599" effort="0" velocity="0" />
+    <limit lower="-1.570796" upper="1.570796" effort="0" velocity="0" />
     <parent link="waist_pitch" />
     <child link="waist_pitch_axis_frame" />
     <origin xyz="0 0 0" rpy="2.805616773465 1.5707963267949 0" />
@@ -90,7 +90,7 @@
     </visual>
   </link>
   <joint name="waist_yaw" type="revolute">
-    <limit lower="-0.15708" upper="0.15708" effort="0" velocity="0" />
+    <limit lower="-3.106686" upper="3.106686" effort="0" velocity="0" />
     <parent link="waist_yaw" />
     <child link="waist_yaw_axis_frame" />
     <origin xyz="0 0 0" rpy="-3.1415926535898 0.33597588012477 -1.5707963267949" />
@@ -125,7 +125,7 @@
     </visual>
   </link>
   <joint name="pelvis_roll" type="revolute">
-    <limit lower="-0.05236" upper="0.10472" effort="0" velocity="0" />
+    <limit lower="-0.174533" upper="0.174533" effort="0" velocity="0" />
     <parent link="Base_link" />
     <child link="pelvis_roll" />
     <origin xyz="-0.024232506 0 -0.0693904577" rpy="1.2348204454373 -0 -1.5707963267949" />
@@ -148,7 +148,7 @@
     </visual>
   </link>
   <joint name="pelvis_pitch" type="revolute">
-    <limit lower="-0.122173" upper="0.05236" effort="0" velocity="0" />
+    <limit lower="-0.244346" upper="0.314159" effort="0" velocity="0" />
     <parent link="pelvis_roll" />
     <child link="pelvis_pitch" />
     <origin xyz="0 0 0" rpy="1.5707963267949 -1.1662973414206 -1.5707963267949" />
@@ -180,7 +180,7 @@
     </visual>
   </link>
   <joint name="left_hip_pitch" type="revolute">
-    <limit lower="-1.579625" upper="0.61649" effort="0" velocity="0" />
+    <limit lower="-1.134464" upper="0.558505" effort="0" velocity="0" />
     <parent link="pelvis_pitch" />
     <child link="left_hip_pitch" />
     <origin xyz="-0.0359905486 -0.0245141353 0.0938200081" rpy="0 -0 0.057734415370232" />
@@ -203,7 +203,7 @@
     </visual>
   </link>
   <joint name="left_hip_roll" type="revolute">
-    <limit lower="-0.287536" upper="0.943807" effort="0" velocity="0" />
+    <limit lower="-0.279253" upper="0.855211" effort="0" velocity="0" />
     <parent link="left_hip_pitch" />
     <child link="left_hip_roll" />
     <origin xyz="0.045 0 0.0099" rpy="0 1.5707963267949 0" />
@@ -249,7 +249,7 @@
     </visual>
   </link>
   <joint name="left_knee_pitch" type="revolute">
-    <limit lower="-2.465073" upper="2.722339" effort="0" velocity="0" />
+    <limit lower="-2.321288" upper="2.495821" effort="0" velocity="0" />
     <parent link="left_hip_yaw" />
     <child link="left_knee_pitch" />
     <origin xyz="-0.0218472864 0.00919604891 0.2467" rpy="-1.5707963269125 0.3130450964666 -1.7133018025162" />
@@ -295,7 +295,7 @@
     </visual>
   </link>
   <joint name="left_ankle_pitch" type="revolute">
-    <limit lower="-1.97379" upper="2.222363" effort="0" velocity="0" />
+    <limit lower="-1.867502" upper="1.902409" effort="0" velocity="0" />
     <parent link="left_shank_yaw" />
     <child link="left_ankle_pitch" />
     <origin xyz="-0.0190532962 0.00274488639 0.285" rpy="-1.5707963269725 -0.3117297057381 1.4277171480614" />
@@ -318,7 +318,7 @@
     </visual>
   </link>
   <joint name="left_ankle_roll" type="revolute">
-    <limit lower="-1.88291" upper="1.880251" effort="0" velocity="0" />
+    <limit lower="-1.762783" upper="1.832596" effort="0" velocity="0" />
     <parent link="left_ankle_pitch" />
     <child link="left_ankle_roll" />
     <origin xyz="0.00253695805 -0.0572526744 -0.02" rpy="1.5707963315807 -1.5237780465445 -1.2198569203874" />
@@ -341,7 +341,7 @@
     </visual>
   </link>
   <joint name="right_hip_pitch" type="revolute">
-    <limit lower="-1.3648" upper="0.769615" effort="0" velocity="0" />
+    <limit lower="-1.117011" upper="0.733038" effort="0" velocity="0" />
     <parent link="pelvis_pitch" />
     <child link="right_hip_pitch" />
     <origin xyz="-0.0359905486 -0.0245141353 -0.0920199919" rpy="-3.1415926535896 -6.6613386815276e-16 2.8892180445528" />
@@ -364,7 +364,7 @@
     </visual>
   </link>
   <joint name="right_hip_roll" type="revolute">
-    <limit lower="-0.933069" upper="0.286002" effort="0" velocity="0" />
+    <limit lower="-0.802851" upper="0.279253" effort="0" velocity="0" />
     <parent link="right_hip_pitch" />
     <child link="right_hip_roll" />
     <origin xyz="0.0429123481 -0.00972267359 0.0117" rpy="0.32089771470898 1.5707963267949 0" />
@@ -410,7 +410,7 @@
     </visual>
   </link>
   <joint name="right_knee_pitch" type="revolute">
-    <limit lower="-2.722339" upper="2.465073" effort="0" velocity="0" />
+    <limit lower="-2.495821" upper="2.321288" effort="0" velocity="0" />
     <parent link="right_hip_yaw" />
     <child link="right_knee_pitch" />
     <origin xyz="0.0236973623 -0.000553404628 0.2467" rpy="-1.5707963272147 -0.31841867384972 1.8033553383767" />
@@ -456,7 +456,7 @@
     </visual>
   </link>
   <joint name="right_ankle_pitch" type="revolute">
-    <limit lower="-1.895387" upper="2.29838" effort="0" velocity="0" />
+    <limit lower="-1.797689" upper="1.989675" effort="0" velocity="0" />
     <parent link="right_shank_yaw" />
     <child link="right_ankle_pitch" />
     <origin xyz="0.0187357334 0.0044198183 0.2855" rpy="-1.5707963268511 -0.31973406374209 1.8024639883005" />
@@ -479,7 +479,7 @@
     </visual>
   </link>
   <joint name="right_ankle_roll" type="revolute">
-    <limit lower="-1.880251" upper="1.88291" effort="0" velocity="0" />
+    <limit lower="-1.832596" upper="1.762783" effort="0" velocity="0" />
     <parent link="right_ankle_pitch" />
     <child link="right_ankle_roll" />
     <origin xyz="-0.00168963028 -0.05734466 0.02" rpy="-1.5707963325237 -1.4937849379941 1.8513206919054" />
@@ -706,7 +706,7 @@
     </visual>
   </link>
   <joint name="left_scapula_yaw" type="revolute">
-    <limit lower="-0.820305" upper="0.331613" effort="0" velocity="0" />
+    <limit lower="-0.994838" upper="1.570796" effort="0" velocity="0" />
     <parent link="waist_roll" />
     <child link="left_scapula_yaw" />
     <origin xyz="0.0589997419 0.2107 -0.0599999919" rpy="-1.5707963267949 0 0" />
@@ -729,7 +729,7 @@
     </visual>
   </link>
   <joint name="left_scapula_roll" type="revolute">
-    <limit lower="-0.05236" upper="0.226893" effort="0" velocity="0" />
+    <limit lower="-0.017453" upper="0.506145" effort="0" velocity="0" />
     <parent link="left_scapula_yaw" />
     <child link="left_scapula_roll" />
     <origin xyz="0.005 -0.0285 0.0203" rpy="1.5707963267949 -0 0" />
@@ -775,7 +775,7 @@
     </visual>
   </link>
   <joint name="left_shoulder_roll" type="revolute">
-    <limit lower="-0.152614" upper="3.106686" effort="0" velocity="0" />
+    <limit lower="-0.122173" upper="3.106686" effort="0" velocity="0" />
     <parent link="left_shoulder_pitch" />
     <child link="left_shoulder_roll" />
     <origin xyz="-0.0194002473 0.00655283619 -0.0535" rpy="0.32089771470898 1.5707963267949 0" />
@@ -821,7 +821,7 @@
     </visual>
   </link>
   <joint name="left_elbow_pitch" type="revolute">
-    <limit lower="-2.779266" upper="2.551521" effort="0" velocity="0" />
+    <limit lower="-2.635447" upper="2.478368" effort="0" velocity="0" />
     <parent link="left_shoulder_yaw" />
     <child link="left_elbow_pitch" />
     <origin xyz="0.0231 -0.006 0.1765" rpy="-1.5707963267949 -0.32550805692359 -1.5707963267949" />
@@ -867,7 +867,7 @@
     </visual>
   </link>
   <joint name="left_wrist_pitch" type="revolute">
-    <limit lower="-0.628319" upper="0.628319" effort="0" velocity="0" />
+    <limit lower="-1.570796" upper="1.570796" effort="0" velocity="0" />
     <parent link="left_forearm_yaw" />
     <child link="left_wrist_pitch" />
     <origin xyz="-0.00130396801 0.000681231061 0.138499998" rpy="-1.6141155976876 -1.5707963123727 1.1326859512312" />
@@ -890,7 +890,7 @@
     </visual>
   </link>
   <joint name="left_wrist_roll" type="revolute">
-    <limit lower="-0.226893" upper="0.226893" effort="0" velocity="0" />
+    <limit lower="-1.570796" upper="1.570796" effort="0" velocity="0" />
     <parent link="left_wrist_pitch" />
     <child link="left_wrist_roll" />
     <origin xyz="0 0 0" rpy="1.5707963267949 -1.3962634030691 0" />
@@ -979,7 +979,7 @@
     </inertial>
   </link>
   <joint name="right_scapula_yaw" type="revolute">
-    <limit lower="-0.331613" upper="0.820305" effort="0" velocity="0" />
+    <limit lower="-1.570796" upper="0.994838" effort="0" velocity="0" />
     <parent link="waist_roll" />
     <child link="right_scapula_yaw" />
     <origin xyz="-0.0590002581 0.2107 -0.0599999919" rpy="-1.5707963267949 0 0" />
@@ -1002,7 +1002,7 @@
     </visual>
   </link>
   <joint name="right_scapula_roll" type="revolute">
-    <limit lower="-0.226893" upper="0.05236" effort="0" velocity="0" />
+    <limit lower="-0.506145" upper="0.017453" effort="0" velocity="0" />
     <parent link="right_scapula_yaw" />
     <child link="right_scapula_roll" />
     <origin xyz="-0.005 -0.0328 0.0203" rpy="1.5707963267949 -0 0" />
@@ -1048,7 +1048,7 @@
     </visual>
   </link>
   <joint name="right_shoulder_roll" type="revolute">
-    <limit lower="-3.106686" upper="0.140751" effort="0" velocity="0" />
+    <limit lower="-3.106686" upper="0.122173" effort="0" velocity="0" />
     <parent link="right_shoulder_pitch" />
     <child link="right_shoulder_roll" />
     <origin xyz="0.0213514345 -0.00709691796 0.0535" rpy="0.32089771470898 1.5707963267949 0" />
@@ -1094,7 +1094,7 @@
     </visual>
   </link>
   <joint name="right_elbow_pitch" type="revolute">
-    <limit lower="-2.544806" upper="2.785641" effort="0" velocity="0" />
+    <limit lower="-2.460914" upper="2.635447" effort="0" velocity="0" />
     <parent link="right_shoulder_yaw" />
     <child link="right_elbow_pitch" />
     <origin xyz="0.0321159311 0.0100088443 0.176" rpy="1.3871179285313 1.5707963055346 1.8876110491527" />
@@ -1140,7 +1140,7 @@
     </visual>
   </link>
   <joint name="right_wrist_pitch" type="revolute">
-    <limit lower="-0.471239" upper="0.523599" effort="0" velocity="0" />
+    <limit lower="-0.453786" upper="0.488692" effort="0" velocity="0" />
     <parent link="right_forearm_yaw" />
     <child link="right_wrist_pitch" />
     <origin xyz="0.00130396801 0.000681231061 0.137999998" rpy="-1.5707963275329 -0.32550805826868 2.052225928906" />
@@ -1163,7 +1163,7 @@
     </visual>
   </link>
   <joint name="right_wrist_roll" type="revolute">
-    <limit lower="-0.226893" upper="0.226893" effort="0" velocity="0" />
+    <limit lower="-1.570796" upper="1.570796" effort="0" velocity="0" />
     <parent link="right_wrist_pitch" />
     <child link="right_wrist_roll" />
     <origin xyz="0 0 0" rpy="1.5707963272451 -0.063075651642703 -1.2452882691803" />

@@ -120,8 +120,8 @@ differential_groups:
     direction: null
   left_shoulder:
     motor_numbers:
-    - 6
     - 7
+    - 6
     joints:
     - left_scapula_yaw
     - left_scapula_roll
@@ -138,8 +138,8 @@ differential_groups:
     direction: null
   right_shoulder:
     motor_numbers:
-    - 15
     - 16
+    - 15
     joints:
     - right_scapula_yaw
     - right_scapula_roll

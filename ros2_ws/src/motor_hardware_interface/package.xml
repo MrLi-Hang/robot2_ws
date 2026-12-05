@@ -16,6 +16,7 @@
   <depend>rclcpp</depend>
   <depend>rclcpp_lifecycle</depend>
   <depend>robot_transmission</depend>
+  <depend>yaml_cpp_vendor</depend>
   <exec_depend>controller_manager</exec_depend>
   <exec_depend>robot_dynamics</exec_depend>
   <exec_depend>controller_manager_msgs</exec_depend>

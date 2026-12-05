@@ -38,19 +38,19 @@ EXPECTED_JOINT_AXES = {
 }
 
 EXPECTED_DIRECT_CW = {
-    'motor_01': -1, 'motor_08': -1, 'motor_09': -1, 'motor_10': 1, 'motor_11': 1, 'motor_12': 1,
-    'motor_17': 1, 'motor_18': -1, 'motor_19': 1, 'motor_20': -1, 'motor_21': 1, 'motor_24': -1,
-    'motor_25': -1, 'motor_26': 1, 'motor_27': -1, 'motor_28': 1, 'motor_29': -1, 'motor_30': 1,
-    'motor_31': 1, 'motor_32': 1, 'motor_33': 1, 'motor_34': 1, 'motor_35': 1, 'motor_36': 1, 'motor_37': 1,
+    'motor_01': 1, 'motor_08': 1, 'motor_09': -1, 'motor_10': -1, 'motor_11': -1, 'motor_12': -1,
+    'motor_17': -1, 'motor_18': -1, 'motor_19': -1, 'motor_20': 1, 'motor_21': -1, 'motor_24': 1,
+    'motor_25': 1, 'motor_26': -1, 'motor_27': 1, 'motor_28': -1, 'motor_29': 1, 'motor_30': -1,
+    'motor_31': -1, 'motor_32': 1, 'motor_33': -1, 'motor_34': -1, 'motor_35': -1, 'motor_36': -1, 'motor_37': -1,
 }
 
 EXPECTED_DIFF_CW = {
-    'waist': [-1, 1],
-    'hips': [-1, -1],
-    'left_shoulder': [-1, -1],
-    'right_shoulder': [-1, 1],
-    'left_wrist': [-1, 1],
-    'right_wrist': [1, -1],
+    'waist': [1, -1],
+    'hips': [1, 1],
+    'left_shoulder': [1, -1],
+    'right_shoulder': [1, 1],
+    'left_wrist': [1, -1],
+    'right_wrist': [-1, 1],
 }
 
 
@@ -151,10 +151,13 @@ def test_urdf_mjcf_yaml_limit_consistency():
             assert tbl[jn][0] == pytest.approx(lo, abs=1e-4), f'{label}:{jn} lower'
             assert tbl[jn][1] == pytest.approx(hi, abs=1e-4), f'{label}:{jn} upper'
 
-    # Right wrist pitch/roll must not be swapped (pitch range > roll range)
+    # Left wrist motors along -Y -> pitch >= roll; right wrist motors along -X -> roll > pitch.
+    lw_p = base_limits['left_wrist_pitch']
+    lw_r = base_limits['left_wrist_roll']
+    assert (lw_p[1] - lw_p[0]) >= (lw_r[1] - lw_r[0]) - 1e-6
     rw_p = base_limits['right_wrist_pitch']
     rw_r = base_limits['right_wrist_roll']
-    assert (rw_p[1] - rw_p[0]) > (rw_r[1] - rw_r[0]) + 0.1
+    assert (rw_r[1] - rw_r[0]) > (rw_p[1] - rw_p[0]) + 0.1
 
 
 def test_mujoco_models_keyframes_closures_and_pd_hold():
@@ -189,19 +192,40 @@ def test_transmissions_cw_signs_gains_and_disabled_groups():
     from robot_transmission import Axis, Model
 
     drv_cfg = yaml.safe_load((CFG_DIR / 'motor_driver.yaml').read_text())['motor_hardware']
-    assert not drv_cfg.get('disabled_groups')
+    assert drv_cfg.get('disabled_groups') == ['waist']
+    expected_excluded = [1, 2, 3, 4, 5, 6, 7, 13, 14, 15, 16, 22, 23]
+    expected_gains = {
+        **{
+            f'{side}_{joint}': 0.4
+            for side in ('left', 'right')
+            for joint in ('shoulder_pitch', 'shoulder_roll', 'shoulder_yaw', 'elbow_pitch', 'forearm_yaw')
+        },
+        **{
+            f'{side}_{joint}': 0.5
+            for side in ('left', 'right')
+            for joint in ('hip_pitch', 'hip_roll', 'hip_yaw', 'knee_pitch', 'shank_yaw', 'ankle_pitch', 'ankle_roll')
+        },
+    }
+    assert drv_cfg.get('gravity_excluded_motor_ids') == expected_excluded
+    assert drv_cfg.get('gravity_joint_effort_gains') == expected_gains
+    for cfg_name in ('motor_driver.hil.yaml', 'motor_driver.simulation.yaml'):
+        other_cfg = yaml.safe_load((CFG_DIR / cfg_name).read_text())['motor_hardware']
+        assert other_cfg.get('gravity_excluded_motor_ids') == expected_excluded
+        assert other_cfg.get('gravity_joint_effort_gains') == expected_gains
     for m in drv_cfg['motors'].values():
         kp, kd = m['command']['kp'], m['command']['kd']
         if m['type'] == 'cerb_r58_101':
-            assert (kp, kd) == (120.0, 3.0)
+            assert (kp, kd) == (60.0, 2.0)
         elif m['type'] == 'cerb_r48_101':
-            assert (kp, kd) == (120.0, 2.5)
+            assert (kp, kd) == (30.0, 1.0)
         elif m['type'] == 'vaxor_2550':
             assert (kp, kd) == (0.008, 1.0)
 
     trans = yaml.safe_load((CFG_DIR / 'transmissions.yaml').read_text())['transmissions']
     trans_hil = yaml.safe_load((CFG_DIR / 'transmissions.hil.yaml').read_text())['transmissions']
     assert trans_hil == trans
+    assert trans['left_shoulder']['actuators'] == ['motor_07', 'motor_06']
+    assert trans['right_shoulder']['actuators'] == ['motor_16', 'motor_15']
     for name, entry in trans.items():
         if entry['plugin'] == 'transmission_interface/SimpleTransmission':
             act = entry['actuators'][0]
@@ -269,11 +293,11 @@ def test_motor_params_specs_and_safety_bounds():
         elif m['type'] == 'cerb_r48_101':
             assert p['torque_limit'] == pytest.approx(11.0)
             assert p['vel_limit'] == pytest.approx(3.14)
-            assert (p['kp'], p['kd']) == (120.0, 2.5)
+            assert (p['kp'], p['kd']) == (30.0, 1.0)
         elif m['type'] == 'cerb_r58_101':
             assert p['torque_limit'] == pytest.approx(36.0)
             assert p['vel_limit'] == pytest.approx(3.14)
-            assert (p['kp'], p['kd']) == (120.0, 3.0)
+            assert (p['kp'], p['kd']) == (60.0, 2.0)
 
         idx = next(i for i in range(mj.nu) if mj.joint(mj.actuator_trnid[i, 0]).name == act_to_mj[mname])
         lo, hi = mj.actuator_ctrlrange[idx]

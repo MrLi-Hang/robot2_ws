@@ -7,7 +7,9 @@ from pathlib import Path
 import re
 import time
 
-from motor_hardware_interface.helpers import analyze_gravity_subset, disabled_gravity_joints
+from motor_hardware_interface.helpers import (
+    analyze_gravity_subset, disabled_gravity_joints, gravity_excluded_joints,
+)
 from robot_transmission import Model
 import yaml
 
@@ -145,9 +147,12 @@ class GravityFeedforwardManager:
             raise ValueError('/control/status joint_names do not match the transmission model')
         urdf_path = self._models_root / model / 'urdf' / f'{model}.urdf'
         if controlled != allowed_joints and urdf_path.is_file():
-            ignored = [j for j in control['joint_names'] if j not in allowed_joints]
-            assumed_zero = disabled_gravity_joints(
-                str(self._models_root / model / 'config' / 'motor_driver.yaml'))
+            driver_path = str(self._models_root / model / 'config' / 'motor_driver.yaml')
+            ignored = list(dict.fromkeys(
+                [j for j in control['joint_names'] if j not in allowed_joints]
+                + gravity_excluded_joints(driver_path)
+            ))
+            assumed_zero = disabled_gravity_joints(driver_path)
             analysis = analyze_gravity_subset(
                 str(urdf_path), control['joint_names'],
                 ignored_joints=ignored, assumed_zero_joints=assumed_zero)
@@ -172,8 +177,7 @@ class GravityFeedforwardManager:
 
     def set_gain(self, value):
         gain = _gain(value)
-        if self.status()['state'] != 'running':
-            raise RuntimeError('gravity controller is not running')
+        self._require_control()
         return self._write('gain', {'effort_gain': gain})
 
     def _write(self, action, values):

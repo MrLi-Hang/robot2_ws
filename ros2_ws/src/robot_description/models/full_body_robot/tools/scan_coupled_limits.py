@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Scan 2D reachable differential workspaces for full_body_robot and update limits YAML files."""
+"""Scan 37-joint 1D & 2D reachable collision-free workspaces for full_body_robot and update limits/URDFs."""
 
+import argparse
 from collections import deque
 import json
 import math
@@ -15,9 +16,14 @@ from robot_transmission.coupled_limits import CoupledLimits
 
 MODEL_DIR = Path(__file__).resolve().parents[1]
 MJCF_PATH = MODEL_DIR / 'mujoco/full_body_robot.xml'
+MJCF_TORQUE_PATH = MODEL_DIR / 'mujoco/full_body_robot.torque.xml'
 SIM_LIMITS_PATH = MODEL_DIR / 'config/simulation_limits.yaml'
 PREVIEW_LIMITS_PATH = MODEL_DIR / 'config/motion_preview_limits.yaml'
 COUPLED_LIMITS_PATH = MODEL_DIR / 'config/coupled_limits.yaml'
+URDF_PATHS = (
+    MODEL_DIR / 'urdf/full_body_robot.urdf',
+    MODEL_DIR / 'urdf/full_body_robot.mapping.urdf',
+)
 
 GROUPS = {
     'waist': ['waist_pitch', 'waist_roll'],
@@ -27,21 +33,11 @@ GROUPS = {
     'left_wrist': ['left_wrist_pitch', 'left_wrist_roll'],
     'right_wrist': ['right_wrist_pitch', 'right_wrist_roll'],
 }
-
-CAD_DIFF_LIMITS = {
-    'waist_pitch': (-0.279253, 0.523599),
-    'waist_roll': (-0.261799, 0.226893),
-    'pelvis_roll': (-0.052360, 0.104720),
-    'pelvis_pitch': (-0.139626, 0.069813),
-    'left_scapula_yaw': (-0.837758, 0.331613),
-    'left_scapula_roll': (-0.069813, 0.226893),
-    'right_scapula_yaw': (-0.331613, 0.837758),
-    'right_scapula_roll': (-0.226893, 0.069813),
-    'left_wrist_pitch': (-0.628319, 0.628319),
-    'left_wrist_roll': (-0.226893, 0.226893),
-    'right_wrist_pitch': (-0.628319, 0.628319),
-    'right_wrist_roll': (-0.226893, 0.226893),
-}
+MAX_DIRECT_RAD = math.radians(178.0)
+MAX_DIFF_RAD = math.radians(90.0)
+MAX_CRANK_RAD = math.radians(75.0)
+STEP_RAD = math.radians(1.0)
+CLEARANCE_RAD = math.radians(1.0)
 
 
 def _bound_pair(entry):
@@ -68,15 +64,37 @@ def _connected_zero_component(valid: np.ndarray, r_zero: int, c_zero: int) -> np
     return keep
 
 
-def main() -> int:
+def _update_urdf_limits(urdf_path: Path, joint_limits: dict[str, dict[str, float]]) -> None:
+    tree = ET.parse(urdf_path)
+    root = tree.getroot()
+    for joint in root.findall('joint'):
+        if joint.get('type') == 'fixed':
+            continue
+        jn = joint.get('name')
+        if jn not in joint_limits:
+            continue
+        lim = joint.find('limit')
+        if lim is not None:
+            lim.set('lower', str(joint_limits[jn]['lower']))
+            lim.set('upper', str(joint_limits[jn]['upper']))
+    ET.indent(tree, space='  ')
+    tree.write(urdf_path, encoding='utf-8', xml_declaration=False)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--pinocchio-limits', type=Path, default=None,
+                        help='Optional JSON mapping joint_name -> [lower, upper] from Pinocchio 1D scan')
+    args = parser.parse_args(argv)
+
     mujoco = load_mujoco()
     from robot_transmission.mujoco_positions import JointPositionTargets
 
     root = ET.parse(MJCF_PATH).getroot()
     cfg = json.loads(root.find("custom/text[@name='robot_sim_joint_position']").get('data'))
     cfg['coupled_limits'] = {}
-    for jn, bounds in CAD_DIFF_LIMITS.items():
-        cfg['joint_limits'][jn] = [float(bounds[0]), float(bounds[1])]
+    for jn in cfg['joint_limits']:
+        cfg['joint_limits'][jn] = [-math.pi, math.pi]
     mj_model = mujoco.MjModel.from_xml_path(str(MJCF_PATH))
     for act_id in range(mj_model.nu):
         aname = mj_model.actuator(act_id).name
@@ -87,13 +105,48 @@ def main() -> int:
     data = mujoco.MjData(mj_model)
     joint_list = list(jpt.joints)
 
-    raw_limits = yaml.safe_load(SIM_LIMITS_PATH.read_text(encoding='utf-8'))['joint_limits']
-    joint_limits = {
-        name: {'lower': _bound_pair(bound)[0], 'upper': _bound_pair(bound)[1]}
-        for name, bound in raw_limits.items()
-    }
+    mj_t = mujoco.MjModel.from_xml_path(str(MJCF_TORQUE_PATH))
+    data_t = mujoco.MjData(mj_t)
+    t_qadr = {jn: int(mj_t.joint(jn).qposadr[0]) for jn in joint_list}
 
-    step = math.radians(1.0)
+    raw_limits = yaml.safe_load(SIM_LIMITS_PATH.read_text(encoding='utf-8'))['joint_limits']
+    if args.pinocchio_limits is not None:
+        pin_raw = json.loads(args.pinocchio_limits.read_text(encoding='utf-8'))
+        pin_limits = {name: _bound_pair(bound) for name, bound in pin_raw.items()}
+    else:
+        pin_limits = {name: _bound_pair(bound) for name, bound in raw_limits.items()}
+
+    coupled_joint_names = {jn for pair in GROUPS.values() for jn in pair}
+    joint_limits: dict[str, dict[str, float]] = {}
+
+    # 1. Scan 25 direct-drive joints (MuJoCo self-collision intersected with Pinocchio native-mesh limits)
+    for jn in joint_list:
+        if jn in coupled_joint_names:
+            continue
+        qadr = t_qadr[jn]
+        p_lo, p_hi = pin_limits.get(jn, (-MAX_DIRECT_RAD, MAX_DIRECT_RAD))
+        mj_bounds = []
+        for sgn in (-1.0, 1.0):
+            last_free = 0.0
+            ang = STEP_RAD
+            hit = False
+            while ang <= MAX_DIRECT_RAD + 1e-9:
+                cur = min(ang, MAX_DIRECT_RAD)
+                data_t.qpos[:] = 0.0
+                data_t.qpos[qadr] = sgn * cur
+                mujoco.mj_forward(mj_t, data_t)
+                if data_t.ncon > 0:
+                    hit = True
+                    break
+                last_free = cur
+                ang += STEP_RAD
+            bound = max(0.0, last_free - CLEARANCE_RAD) if hit else MAX_DIRECT_RAD
+            mj_bounds.append(sgn * bound)
+        lo = max(p_lo, mj_bounds[0], -MAX_DIRECT_RAD)
+        hi = min(p_hi, mj_bounds[1], MAX_DIRECT_RAD)
+        joint_limits[jn] = {'lower': round(float(lo), 6), 'upper': round(float(hi), 6)}
+
+    # 2. Scan 6 differential groups (closed-loop reachability + |crank| <= 75 deg + self-collision)
     base_q = np.zeros(len(joint_list), dtype=float)
     coupled_limits = {}
     flange_limits = {}
@@ -104,30 +157,41 @@ def main() -> int:
 
     for gname, (j0, j1) in GROUPS.items():
         idx0, idx1 = joint_list.index(j0), joint_list.index(j1)
-        lo0, hi0 = CAD_DIFF_LIMITS[j0]
-        lo1, hi1 = CAD_DIFF_LIMITS[j1]
+        p0_lo, p0_hi = pin_limits.get(j0, (-MAX_DIFF_RAD, MAX_DIFF_RAD))
+        p1_lo, p1_hi = pin_limits.get(j1, (-MAX_DIFF_RAD, MAX_DIFF_RAD))
+        lo0, hi0 = max(-MAX_DIFF_RAD, p0_lo), min(MAX_DIFF_RAD, p0_hi)
+        lo1, hi1 = max(-MAX_DIFF_RAD, p1_lo), min(MAX_DIFF_RAD, p1_hi)
 
-        k0_min, k0_max = math.ceil(lo0 / step), math.floor(hi0 / step)
-        k1_min, k1_max = math.ceil(lo1 / step), math.floor(hi1 / step)
-        v0 = np.array([k * step for k in range(k0_min, k0_max + 1)], dtype=float)
-        v1 = np.array([k * step for k in range(k1_min, k1_max + 1)], dtype=float)
+        k0_min, k0_max = math.ceil(lo0 / STEP_RAD), math.floor(hi0 / STEP_RAD)
+        k1_min, k1_max = math.ceil(lo1 / STEP_RAD), math.floor(hi1 / STEP_RAD)
+        v0 = np.array([k * STEP_RAD for k in range(k0_min, k0_max + 1)], dtype=float)
+        v1 = np.array([k * STEP_RAD for k in range(k1_min, k1_max + 1)], dtype=float)
         r_zero, c_zero = -k0_min, -k1_min
 
         group_flanges = {fn: adr for fn, adr in flange_qadr.items() if fn.startswith(f'{gname}_')}
         flange_vals = {fn: [] for fn in group_flanges}
 
         valid = np.zeros((len(v0), len(v1)), dtype=bool)
+        qadr0, qadr1 = t_qadr[j0], t_qadr[j1]
         for r, a in enumerate(v0):
             for c, b in enumerate(v1):
                 q = base_q.copy()
                 q[idx0], q[idx1] = a, b
                 try:
                     jpt.set_configuration(data, q)
-                    valid[r, c] = True
-                    for fn, adr in group_flanges.items():
-                        flange_vals[fn].append(float(data.qpos[adr]))
                 except ValueError:
-                    pass
+                    continue
+                if any(abs(float(data.qpos[adr])) > MAX_CRANK_RAD for adr in group_flanges.values()):
+                    continue
+                data_t.qpos[:] = 0.0
+                data_t.qpos[qadr0] = a
+                data_t.qpos[qadr1] = b
+                mujoco.mj_forward(mj_t, data_t)
+                if data_t.ncon > 0:
+                    continue
+                valid[r, c] = True
+                for fn, adr in group_flanges.items():
+                    flange_vals[fn].append(float(data.qpos[adr]))
 
         keep = _connected_zero_component(valid, r_zero, c_zero)
         rs, cs = np.where(keep)
@@ -138,7 +202,7 @@ def main() -> int:
         coupled_limits[gname] = {
             'joints': [j0, j1],
             'lower': [float(v0[r0]), float(v1[c0])],
-            'step': float(step),
+            'step': float(STEP_RAD),
             'valid_rows': [''.join('1' if cell else '0' for cell in row) for row in trimmed],
         }
         joint_limits[j0] = {
@@ -159,10 +223,11 @@ def main() -> int:
             f'grid={trimmed.shape[0]}x{trimmed.shape[1]} valid={int(trimmed.sum())}'
         )
 
-    CoupledLimits(coupled_limits, list(joint_limits)).validate(dict.fromkeys(joint_limits, 0.0))
+    ordered_limits = {jn: joint_limits[jn] for jn in joint_list}
+    CoupledLimits(coupled_limits, list(ordered_limits)).validate(dict.fromkeys(ordered_limits, 0.0))
 
     payload = {
-        'joint_limits': joint_limits,
+        'joint_limits': ordered_limits,
         'coupled_limits': coupled_limits,
         'flange_limits': flange_limits,
     }
@@ -173,7 +238,9 @@ def main() -> int:
         '# 真机耦合工作空间限位（来自称重版三维碰撞最宽松包络）。\n' + dumped,
         encoding='utf-8',
     )
-    print('Updated simulation_limits.yaml, motion_preview_limits.yaml, coupled_limits.yaml')
+    for upath in URDF_PATHS:
+        _update_urdf_limits(upath, ordered_limits)
+    print('Updated simulation_limits.yaml, motion_preview_limits.yaml, coupled_limits.yaml, and URDFs')
     return 0
 
 
