@@ -38,6 +38,10 @@ extern "C" {
 #define MOTOR_CONTROL_SNAPSHOT_SOFT_STOP_MS 100U
 #define MOTOR_CONTROL_SNAPSHOT_DISABLE_MS 200U
 
+// 按 CAN 总线错峰使能：每次仅放行 1 路 CAN 总线上的待使能电机，
+// 切换到下一路 CAN 至少间隔 500 ms（4 路 CAN 共 0/500/1000/1500 ms，约 2 s 完成）。
+#define MOTOR_CONTROL_ENABLE_BUS_INTERVAL_MS 500U
+
 // 设备参数上电回读的尝试上限与退避（读是只读事务，重试无副作用）。
 #define MOTOR_CONTROL_DEV_READ_MAX_ATTEMPTS 3U
 #define MOTOR_CONTROL_DEV_READ_RETRY_MS 500U
@@ -421,6 +425,14 @@ typedef struct {
 size_t motor_control_copy_topology(motor_control_context_t *ctx,
     motor_control_topology_entry_t *out,
     size_t capacity);
+
+// 未绑定电机身份诊断格式化（用于拓扑上行展示 SDO 0x1008 失败原因或原始回串）。
+size_t motor_control_format_identity_diag(const motor_control_context_t *ctx,
+    uint16_t motor_id, char *out, size_t capacity);
+
+// 查询电机是否在线且身份读取已结束但仍未绑定型号（供板端对已知 R48 节点做回退绑定）。
+bool motor_control_is_identity_unresolved(const motor_control_context_t *ctx,
+    uint16_t motor_id);
 
 
 // ---------------------------------------------------------------------------

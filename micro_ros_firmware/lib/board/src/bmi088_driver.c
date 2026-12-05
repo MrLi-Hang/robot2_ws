@@ -2,6 +2,7 @@
 // 原样保留初始化/读写/换算逻辑；通信与延时由 bmi088_middleware.c 提供。
 
 #include "bmi088_driver.h"
+#include <math.h>
 #include "bmi088_reg.h"
 #include "bmi088_middleware.h"
 
@@ -151,7 +152,7 @@ uint8_t bmi088_gyro_init(void) {
   return BMI088_NO_ERROR;
 }
 
-void BMI088_read(float gyro[3], float accel[3], float *temperate) {
+bool BMI088_read(float gyro[3], float accel[3], float *temperate) {
   uint8_t buf[8] = {0, 0, 0, 0, 0, 0};
   int16_t raw_temp;
 
@@ -164,21 +165,28 @@ void BMI088_read(float gyro[3], float accel[3], float *temperate) {
   accel[2] = raw_temp * BMI088_ACCEL_SEN;
 
   BMI088_gyro_read_muli_reg(BMI088_GYRO_CHIP_ID, buf, 8);
-  if (buf[0] == BMI088_GYRO_CHIP_ID_VALUE) {
-    raw_temp = (int16_t)((buf[3] << 8) | buf[2]);
-    gyro[0] = raw_temp * BMI088_GYRO_SEN;
-    raw_temp = (int16_t)((buf[5] << 8) | buf[4]);
-    gyro[1] = raw_temp * BMI088_GYRO_SEN;
-    raw_temp = (int16_t)((buf[7] << 8) | buf[6]);
-    gyro[2] = raw_temp * BMI088_GYRO_SEN;
+  if (buf[0] != BMI088_GYRO_CHIP_ID_VALUE) {
+    return false;
   }
+  raw_temp = (int16_t)((buf[3] << 8) | buf[2]);
+  gyro[0] = raw_temp * BMI088_GYRO_SEN;
+  raw_temp = (int16_t)((buf[5] << 8) | buf[4]);
+  gyro[1] = raw_temp * BMI088_GYRO_SEN;
+  raw_temp = (int16_t)((buf[7] << 8) | buf[6]);
+  gyro[2] = raw_temp * BMI088_GYRO_SEN;
 
   BMI088_accel_read_muli_reg(BMI088_TEMP_M, buf, 2);
-  raw_temp = (int16_t)((buf[0] << 3) | (buf[1] >> 5));
+  const uint16_t raw_u = (uint16_t)((buf[0] << 3) | (buf[1] >> 5));
+  if (raw_u == 0x800U) {
+    *temperate = NAN;
+    return false;
+  }
+  raw_temp = (int16_t)raw_u;
   if (raw_temp > 1023) {
     raw_temp -= 2048;
   }
   *temperate = raw_temp * BMI088_TEMP_FACTOR + BMI088_TEMP_OFFSET;
+  return true;
 }
 
 #if defined(BMI088_USE_SPI)

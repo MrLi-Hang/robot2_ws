@@ -17,6 +17,16 @@ static volatile struct can4_dma_diagnostics {
   uint32_t reads, writes, timeouts, max_eot_us;
 } g_can4_dma_diag __attribute__((section(".dtcm_noinit")));
 
+static void ensure_dma_diag_initialized(void) {
+  static bool g_dma_diag_initialized = false;
+  if (!g_dma_diag_initialized) {
+    g_can4_dma_diag = (struct can4_dma_diagnostics){0};
+    g_dma_diag_initialized = true;
+  }
+}
+
+static bool stop_streams(void);
+
 #define SPI_ERRORS (SPI_SR_OVR | SPI_SR_MODF | SPI_SR_UDR | SPI_SR_TIFRE)
 #define SPI_CLEAR (SPI_IFCR_EOTC | SPI_IFCR_TXTFC | SPI_IFCR_OVRC | SPI_IFCR_MODFC | SPI_IFCR_UDRC | SPI_IFCR_TIFREC)
 #define DMA_ERRORS (DMA_LISR_TEIF0 | DMA_LISR_DMEIF0 | DMA_LISR_TEIF1 | DMA_LISR_DMEIF1)
@@ -61,15 +71,10 @@ bool can4_spi_init(void) {
   spi3.Init.MasterKeepIOState = SPI_MASTER_KEEP_IO_STATE_ENABLE;
   CLEAR_BIT(SPI3->CR1, SPI_CR1_SPE);
   CLEAR_BIT(SPI3->CFG1, SPI_CFG1_RXDMAEN | SPI_CFG1_TXDMAEN);
-  DMA1_Stream0->CR &= ~DMA_SxCR_EN;
-  DMA1_Stream1->CR &= ~DMA_SxCR_EN;
+  if (!stop_streams()) return false;
   dma_state = IDLE;
   if (HAL_SPI_Init(&spi3) != HAL_OK) return false;
-  static bool g_dma_diag_initialized = false;
-  if (!g_dma_diag_initialized) {
-    g_can4_dma_diag = (struct can4_dma_diagnostics){0};
-    g_dma_diag_initialized = true;
-  }
+  ensure_dma_diag_initialized();
 
   // Stream0/1 对应 DMAMUX1 通道 0/1，字节宽、地址自增、普通模式。
   DMAMUX1_Channel0->CCR = DMA_REQUEST_SPI3_RX;
@@ -149,7 +154,6 @@ static void finish_dma_from_isr(void) {
   else dma_state = wait_tail ? WAIT_DMA_TAIL : COMPLETE;
   __DSB();
   if (wake_task) can4_spi_wake_from_isr();
-  else __SEV();
 }
 
 void SPI3_IRQHandler(void) {
@@ -185,6 +189,7 @@ static bool transfer_dma(const uint8_t *tx, uint8_t *rx, uint16_t length, bool m
   SPI3->IFCR = SPI_CLEAR;
   TIM23->CNT = 0U;
   TIM23->SR = 0U;
+  __DSB();
   NVIC_ClearPendingIRQ(SPI3_IRQn);
   NVIC_ClearPendingIRQ(TIM23_IRQn);
   dma_state = may_block ? WAIT_TASK : WAIT_EVENT;
@@ -201,8 +206,8 @@ static bool transfer_dma(const uint8_t *tx, uint8_t *rx, uint16_t length, bool m
   if (may_block) {
     can4_spi_wait_dma();
   } else {
-    // TX 从调度器出队到 UINC|TXREQ 之间不让低优先级任务插入。
-    while (dma_state == WAIT_EVENT) __WFE();
+    // TX 从调度器出队到 UINC|TXREQ 之间不让低优先级任务插入（~40 us 短等，不进 C-Sleep）。
+    while (dma_state == WAIT_EVENT) __NOP();
   }
   bool ok = dma_state == COMPLETE;
   while (dma_state == WAIT_DMA_TAIL) {
@@ -235,7 +240,7 @@ static bool transfer_dma(const uint8_t *tx, uint8_t *rx, uint16_t length, bool m
 }
 
 bool can4_spi_transfer(const uint8_t *tx, uint8_t *rx, uint16_t length, bool may_block) {
-  if (!tx || !rx || !length || length > CAN4_SPI_MAX_BYTES) return false;
+  if (!spi3_initialized || !tx || !rx || !length || length > CAN4_SPI_MAX_BYTES) return false;
   if (length < CAN4_SPI_DMA_MIN_BYTES) return transfer_polled(tx, rx, length);
   return transfer_dma(tx, rx, length, may_block);
 }
@@ -245,6 +250,7 @@ bool can4_irq_asserted(void) {
 }
 
 void can4_spi_power_set(bool on) {
+  ensure_dma_diag_initialized();
   __HAL_RCC_GPIOB_CLK_ENABLE();
   __HAL_RCC_GPIOC_CLK_ENABLE();
   __HAL_RCC_GPIOE_CLK_ENABLE();
@@ -310,8 +316,16 @@ void can4_spi_power_set(bool on) {
   }
 }
 
-uint32_t can4_ext_power_mv(void) {
+bool can4_ext_power_mv(uint32_t *out_mv) {
+  if (!out_mv) return false;
+  static bool adc1_init_backoff = false;
+  static uint32_t adc1_fail_tick_ms = 0U;
+  enum { ADC1_INIT_RETRY_MS = 5000U };
   if (!adc1_vbat_ready) {
+    if (adc1_init_backoff &&
+        (uint32_t)(HAL_GetTick() - adc1_fail_tick_ms) < ADC1_INIT_RETRY_MS) {
+      return false;
+    }
     __HAL_RCC_GPIOC_CLK_ENABLE();
     __HAL_RCC_ADC12_CLK_ENABLE();
 
@@ -336,9 +350,11 @@ uint32_t can4_ext_power_mv(void) {
     adc1_vbat.Init.Overrun = ADC_OVR_DATA_OVERWRITTEN;
     adc1_vbat.Init.LeftBitShift = ADC_LEFTBITSHIFT_NONE;
     adc1_vbat.Init.OversamplingMode = DISABLE;
-    if (HAL_ADC_Init(&adc1_vbat) != HAL_OK) return 0U;
-    if (HAL_ADCEx_Calibration_Start(&adc1_vbat, ADC_CALIB_OFFSET, ADC_SINGLE_ENDED) != HAL_OK) {
-      return 0U;
+    if (HAL_ADC_Init(&adc1_vbat) != HAL_OK ||
+        HAL_ADCEx_Calibration_Start(&adc1_vbat, ADC_CALIB_OFFSET, ADC_SINGLE_ENDED) != HAL_OK) {
+      adc1_init_backoff = true;
+      adc1_fail_tick_ms = HAL_GetTick();
+      return false;
     }
 
     ADC_ChannelConfTypeDef ch = {0};
@@ -348,22 +364,28 @@ uint32_t can4_ext_power_mv(void) {
     ch.SingleDiff = ADC_SINGLE_ENDED;
     ch.OffsetNumber = ADC_OFFSET_NONE;
     ch.Offset = 0U;
-    if (HAL_ADC_ConfigChannel(&adc1_vbat, &ch) != HAL_OK) return 0U;
+    if (HAL_ADC_ConfigChannel(&adc1_vbat, &ch) != HAL_OK) {
+      adc1_init_backoff = true;
+      adc1_fail_tick_ms = HAL_GetTick();
+      return false;
+    }
 
     adc1_vbat_ready = true;
+    adc1_init_backoff = false;
   }
 
-  if (HAL_ADC_Start(&adc1_vbat) != HAL_OK) return 0U;
+  if (HAL_ADC_Start(&adc1_vbat) != HAL_OK) return false;
   if (HAL_ADC_PollForConversion(&adc1_vbat, 1U) != HAL_OK) {
     (void)HAL_ADC_Stop(&adc1_vbat);
-    return 0U;
+    return false;
   }
   const uint32_t raw = HAL_ADC_GetValue(&adc1_vbat);
   (void)HAL_ADC_Stop(&adc1_vbat);
   // VREF = 3.3 V，R86=100k / R87=10k（1:11 分压），12-bit 满量程 4095。
-  return (raw * 3300U * 11U) / 4095U;
+  *out_mv = (raw * 3300U * 11U) / 4095U;
+  return true;
 }
 
-void can4_init_delay_ms(uint32_t ms) {
+__attribute__((weak)) void can4_init_delay_ms(uint32_t ms) {
   HAL_Delay(ms);
 }

@@ -24,6 +24,7 @@ typedef struct {
   size_t identity_size;
   bool identity_read_overflow; // 回串超出容量 → 读取失败（不用残缺串绑定）
   bool identity_read_done;
+  uint16_t identity_read_result;
   // 仅身份读取失败时有界重试；读取成功但型号未知时不重试。
   uint8_t identity_read_attempts;
   uint32_t identity_read_retry_tick_ms;
@@ -198,6 +199,11 @@ struct motor_control_context {
 
   uint32_t policy_accepted_count;
   uint32_t policy_rejected_count;
+
+  // 按 CAN 总线错峰使能状态（motor_control_init 清零）。
+  bool enable_bus_active;
+  uint8_t enable_bus_index;
+  uint32_t enable_bus_tick_ms;
 
   // 待发送帧缓冲（collect_tx 消费；满则丢弃并计数）。
   motor_protocol_tx_frame_t tx_pending[MOTOR_CONTROL_MAX_TX_PENDING];

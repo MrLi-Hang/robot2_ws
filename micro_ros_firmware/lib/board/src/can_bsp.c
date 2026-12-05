@@ -162,7 +162,7 @@ bool can_bsp_submit_tx(uint8_t bus_index, const can_tx_frame_t *frame) {
   tx.TxFrameType = FDCAN_DATA_FRAME;
   tx.DataLength = dlc;
   tx.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
-  tx.BitRateSwitch = frame->is_fd ? FDCAN_BRS_ON : FDCAN_BRS_OFF;
+  tx.BitRateSwitch = (frame->is_fd && frame->is_brs) ? FDCAN_BRS_ON : FDCAN_BRS_OFF;
   tx.FDFormat = frame->is_fd ? FDCAN_FD_CAN : FDCAN_CLASSIC_CAN;
   tx.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
   tx.MessageMarker = 0;

@@ -11,8 +11,7 @@ void time_sync_reset(void) {
 void time_sync_record(bool success, uint64_t epoch_ns) {
   taskENTER_CRITICAL();
   const uint32_t now = millis();
-  clock_health_update(&g_clock, now, success && epoch_ns > 0,
-      (int64_t)epoch_ns - (int64_t)now * 1000000LL);
+  clock_health_update(&g_clock, now, success && epoch_ns > 0ULL, epoch_ns);
   taskEXIT_CRITICAL();
 }
 void time_clock_snapshot(clock_health_t *out) {

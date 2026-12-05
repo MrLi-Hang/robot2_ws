@@ -1,19 +1,41 @@
 // 加热器：TIM3 HardwareTimer 唯一所有者 + 纯 PID（官方 imu_temp_ctrl 系数）。
 #include "heater.h"
 
+#include <math.h>
+#include <stddef.h>
+
 // 输出单位为 TIM3 CCR 计数：ARR=10000 → PWM 500Hz，占空比 = duty/(ARR+1)。
 static constexpr float kDesiredTempC = 40.0f;
 static constexpr float kPidKp = 100.0f;  // 每 °C 误差的 CCR 增量
 static constexpr float kPidKi = 50.0f;
 static constexpr float kPidKd = 10.0f;
 static constexpr float kMaxCcr = 500.0f; // CCR 上限（≤ ARR=10000，即 5%）
+static constexpr float kMinTempC = -20.0f;
+static constexpr float kHardShutdownTempC = 55.0f;
+
+extern "C" void heater_pid_reset(heater_pid_state_t *state) {
+  if (state == NULL) {
+    return;
+  }
+  state->err_l = 0.0f;
+  state->err_ll = 0.0f;
+}
 
 extern "C" float heater_pid_update(heater_pid_state_t *state,
     float measured_c) {
+  if (state == NULL || !isfinite(measured_c) ||
+      measured_c < kMinTempC || measured_c >= kHardShutdownTempC) {
+    heater_pid_reset(state);
+    return 0.0f;
+  }
   const float err = kDesiredTempC - measured_c;
   float out = kPidKp * err +
       kPidKi * (err + state->err_l + state->err_ll) +
       kPidKd * (err - state->err_l);
+  if (!isfinite(out)) {
+    heater_pid_reset(state);
+    return 0.0f;
+  }
   state->err_ll = state->err_l;
   state->err_l = err;
   if (out > kMaxCcr) {
@@ -42,6 +64,9 @@ extern "C" void heater_init(void) {
 }
 
 extern "C" void heater_set_duty(uint16_t ccr) {
+  if (ccr > static_cast<uint16_t>(kMaxCcr)) {
+    ccr = static_cast<uint16_t>(kMaxCcr);
+  }
   heater_timer().setCaptureCompare(4, ccr);
 }
 #endif

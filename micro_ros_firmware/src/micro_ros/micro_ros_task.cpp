@@ -90,7 +90,8 @@ static void micro_ros_task_fn(void *parameters) {
         connected = agent_liveness_probe_result(&g_liveness, millis(), found);
       }
       if (!connected) {
-        link_state_set(MICRO_ROS_LINK_LOST);
+        ros_bridge_destroy();
+        link_state_set(MICRO_ROS_LINK_WAIT_AGENT);
       } else {
         const uint32_t sync_period = time_clock_valid() ? AGENT_SYNC_PERIOD_MS : 100U;
         if ((TickType_t)(xTaskGetTickCount() - last_sync) >= pdMS_TO_TICKS(sync_period)) {

@@ -6,22 +6,22 @@ void clock_health_init(clock_health_t *clock) {
   if (clock != NULL) memset(clock, 0, sizeof(*clock));
 }
 void clock_health_update(clock_health_t *clock, uint32_t now_ms,
-    bool sync_ok, int64_t offset_ns) {
+    bool sync_ok, uint64_t epoch_ns) {
   if (clock == NULL) return;
-  if (!sync_ok || offset_ns <= 0) {
+  if (!sync_ok || epoch_ns == 0ULL) {
     ++clock->failures;
     return;
   }
-  const uint64_t epoch = (uint64_t)offset_ns + (uint64_t)now_ms * 1000000ULL;
+  const int64_t offset_ns = (int64_t)(epoch_ns - (uint64_t)now_ms * 1000000ULL);
   bool stable = true;
   if (clock->have_sync) {
     const uint64_t expected = clock->sync_epoch_ns +
         (uint64_t)(uint32_t)(now_ms - clock->sync_tick_ms) * 1000000ULL;
-    const uint64_t jump = epoch > expected ? epoch - expected : expected - epoch;
+    const uint64_t jump = epoch_ns > expected ? epoch_ns - expected : expected - epoch_ns;
     stable = jump <= CLOCK_HEALTH_MAX_JUMP_NS;
   }
   clock->sync_tick_ms = now_ms;
-  clock->sync_epoch_ns = epoch;
+  clock->sync_epoch_ns = epoch_ns;
   clock->offset_ns = offset_ns;
   clock->have_sync = true;
   clock->stable = stable;

@@ -24,8 +24,20 @@ void MahonyAHRSupdateIMU(float q[4], float gx, float gy, float gz, float ax,
   float halfex, halfey, halfez;
   float qa, qb, qc;
 
-  if (!((ax == 0.0f) && (ay == 0.0f) && (az == 0.0f))) {
-    recipNorm = invSqrt(ax * ax + ay * ay + az * az);
+  if (!isfinite(q[0]) || !isfinite(q[1]) || !isfinite(q[2]) || !isfinite(q[3]) ||
+      (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]) <= 1e-12f) {
+    q[0] = 1.0f;
+    q[1] = q[2] = q[3] = 0.0f;
+    integralFBx = integralFBy = integralFBz = 0.0f;
+  }
+  if (!isfinite(gx) || !isfinite(gy) || !isfinite(gz) ||
+      !isfinite(ax) || !isfinite(ay) || !isfinite(az)) {
+    return;
+  }
+
+  const float acc_norm_sq = ax * ax + ay * ay + az * az;
+  if (isfinite(acc_norm_sq) && acc_norm_sq > 1e-12f) {
+    recipNorm = invSqrt(acc_norm_sq);
     ax *= recipNorm;
     ay *= recipNorm;
     az *= recipNorm;
@@ -67,7 +79,15 @@ void MahonyAHRSupdateIMU(float q[4], float gx, float gy, float gz, float ax,
   q[2] += (qa * gy - qb * gz + q[3] * gx);
   q[3] += (qa * gz + qb * gy - qc * gx);
 
-  recipNorm = invSqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+  const float q_norm_sq =
+      q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+  if (!isfinite(q_norm_sq) || q_norm_sq <= 1e-12f) {
+    q[0] = 1.0f;
+    q[1] = q[2] = q[3] = 0.0f;
+    integralFBx = integralFBy = integralFBz = 0.0f;
+    return;
+  }
+  recipNorm = invSqrt(q_norm_sq);
   q[0] *= recipNorm;
   q[1] *= recipNorm;
   q[2] *= recipNorm;

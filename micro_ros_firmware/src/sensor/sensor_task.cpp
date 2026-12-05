@@ -15,6 +15,8 @@ static const uint32_t kSensorTaskStack = 512;
 static const UBaseType_t kSensorTaskPrio = 2;
 static const uint16_t kSensorStartDelayMs = 500;
 static const uint16_t kImuInitRetryMs = 1000;
+static const uint16_t kDrdyTimeoutMs = 100;
+static const uint8_t kMaxReadFailures = 10;
 
 static SemaphoreHandle_t g_imu_sem = nullptr;
 static imu_snapshot_t g_imu_snapshot = {};
@@ -46,15 +48,35 @@ static void sensor_task_fn(void *arg) {
     g_drdy_attached = true;
   }
 
+  uint8_t consecutive_failures = 0U;
   while (1) {
-    if (xSemaphoreTake(g_imu_sem, portMAX_DELAY) == pdTRUE && imu_ready()) {
+    if (xSemaphoreTake(g_imu_sem, pdMS_TO_TICKS(kDrdyTimeoutMs)) != pdTRUE) {
+      heater_set_duty(0U);
+      heater_pid_reset(&g_heater_pid);
+      while (!imu_try_init()) {
+        heater_set_duty(0U);
+        vTaskDelay(pdMS_TO_TICKS(kImuInitRetryMs));
+      }
+      consecutive_failures = 0U;
+      continue;
+    }
+    if (imu_ready()) {
       const uint32_t sample_tick = millis();
       uint64_t sample_epoch = 0;
       const bool clock_valid = time_sample_epoch(sample_tick, &sample_epoch);
       if (!imu_update()) {
         heater_set_duty(0U);
+        heater_pid_reset(&g_heater_pid);
+        if (++consecutive_failures >= kMaxReadFailures) {
+          while (!imu_try_init()) {
+            heater_set_duty(0U);
+            vTaskDelay(pdMS_TO_TICKS(kImuInitRetryMs));
+          }
+          consecutive_failures = 0U;
+        }
         continue;
       }
+      consecutive_failures = 0U;
       // 写非活动缓冲不影响 ROS 读取；只在切换索引/序号时关闭中断。
       imu_data_t *next = imu_snapshot_begin_write(&g_imu_snapshot);
       imu_get_data(next);

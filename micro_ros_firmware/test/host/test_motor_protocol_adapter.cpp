@@ -764,6 +764,7 @@ static void test_cerb_identity_read_transaction() {
   // 同一入口喂管理对象请求：必须仍走写→读回，不得落进身份分支。
   motor_protocol_config_request_t lim = {};
   lim.kind = MOTOR_PROTOCOL_CONFIG_SET_VELOCITY_LIMIT;
+  lim.motor_id = 3U;
   lim.max_velocity_rad_s = (float)MOTOR_PROTOCOL_PI;
   const uint8_t kWriteAck[8] = {0x60, 0x80, 0x60, 0x00, 0x00, 0x00, 0x00, 0x00};
   memcpy(r.data, kWriteAck, 8U);
@@ -1087,6 +1088,7 @@ static void test_cerb_sdo_response_judging() {
   req.position_limits.max_position_rad = (float)MOTOR_PROTOCOL_PI / 2.0f;
 
   motor_protocol_raw_frame_t r = {};
+  r.can_id = 0x580U;
   r.dlc = 8U;
   r.is_fd = false;
 
@@ -1531,7 +1533,27 @@ static void test_vaxor_set_zero_frames() {
       &zeroed, nullptr) == MOTOR_PROTOCOL_STAGE_ADVANCE);
 }
 
+static void test_cerb_feedback_ignored_during_config_sdo() {
+  const motor_protocol_model_profile_t *profile = nullptr;
+  assert(find_profile("cerb_r58_101", &profile));
+  const motor_protocol_config_kind_t kinds[] = {
+    MOTOR_PROTOCOL_CONFIG_SET_POSITION_LIMITS,
+    MOTOR_PROTOCOL_CONFIG_SET_VELOCITY_LIMIT,
+    MOTOR_PROTOCOL_CONFIG_SET_TORQUE_LIMIT,
+    MOTOR_PROTOCOL_CONFIG_SET_SAFETY_PROTECT,
+    MOTOR_PROTOCOL_CONFIG_SET_DIRECTION,
+  };
+  motor_protocol_raw_frame_t fb = cerb_feedback(3, 1820, 120, 2000, 0x00, 700);
+  for (const auto kind : kinds) {
+    motor_protocol_config_request_t req = {};
+    req.kind = kind;
+    assert(motor_protocol_cerb_adapter.config_on_response(0U, profile, &req, &fb,
+        nullptr) == MOTOR_PROTOCOL_STAGE_IGNORE);
+  }
+}
+
 int main() {
+  test_cerb_feedback_ignored_during_config_sdo();
   test_cerb_tmax_and_node_write_readback();
   test_vaxor_match_rx_frame();
   test_vaxor_decode_reply_converts_si();

@@ -4,6 +4,7 @@
 #ifndef BMI088_DRIVER_H
 #define BMI088_DRIVER_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define BMI088_TEMP_FACTOR 0.125f
@@ -43,6 +44,6 @@ extern float BMI088_GYRO_SEN;
 uint8_t BMI088_init(void);
 uint8_t bmi088_accel_init(void);
 uint8_t bmi088_gyro_init(void);
-void BMI088_read(float gyro[3], float accel[3], float *temperate);
+bool BMI088_read(float gyro[3], float accel[3], float *temperate);
 
 #endif  // BMI088_DRIVER_H

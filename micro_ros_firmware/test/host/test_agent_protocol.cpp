@@ -525,7 +525,21 @@ static void test_authority_heartbeat_does_not_refresh_motion_deadline() {
   assert(!agent_gate_submit_command(&gate, &mailbox, &command, 203));
 }
 
+static void test_policy_target_count_bounds_and_null_mailbox() {
+  agent_control_gate_t gate{};
+  control_mailbox_t mailbox{};
+  control_mailbox_init(&mailbox);
+  control_policy_snapshot_t policy{};
+  policy.target_count = CONTROL_POLICY_MAILBOX_MAX_TARGETS + 1U;
+  assert(!agent_gate_submit_policy(&gate, &mailbox, &policy, 100));
+  assert(mailbox.policy_rejected_count == 1U);
+  assert(!agent_gate_submit_policy(&gate, nullptr, &policy, 100));
+  control_command_snapshot_t cmd{};
+  assert(!agent_gate_submit_command(&gate, nullptr, &cmd, 100));
+}
+
 int main() {
+  test_policy_target_count_bounds_and_null_mailbox();
   test_snapshot_renews_only_existing_authority_atomically();
   test_authority_heartbeat_does_not_refresh_motion_deadline();
   for (unsigned op = 0; op < 256; ++op) {

@@ -14,6 +14,7 @@
 #include "can_bsp.h"
 #include "fdcan.h"
 #include "motor_config_contract.hpp"
+#include "motor_control_profile.h"
 #include "motor_protocol_adapter.h"
 #include "motor_tx_router.h"
 #include "firmware_config.h"
@@ -73,6 +74,12 @@ void can4_spi_wake_from_isr(void) {
   portYIELD_FROM_ISR(woken);
 }
 
+void can4_init_delay_ms(uint32_t ms) {
+  if (ms == 0U) return;
+  const TickType_t ticks = pdMS_TO_TICKS(ms);
+  vTaskDelay(ticks > 0U ? ticks : 1U);
+}
+
 static motor_tx_router_t g_tx_router;
 
 // ---------------------------------------------------------------------------
@@ -115,11 +122,16 @@ bool motor_rt_submit_policy(const control_policy_snapshot_t *snapshot) {
 bool motor_rt_submit_config(
     const control_mailbox_config_request_t *request) {
   if (!request || (request->kind != CONTROL_MAILBOX_CONFIG_REFRESH_PARAMS &&
+      request->kind != CONTROL_MAILBOX_CONFIG_SET_POSITION_LIMITS &&
+      request->kind != CONTROL_MAILBOX_CONFIG_SET_VELOCITY_LIMIT &&
+      request->kind != CONTROL_MAILBOX_CONFIG_SET_TORQUE_LIMIT &&
+      request->kind != CONTROL_MAILBOX_CONFIG_SET_SAFETY_PROTECT &&
       request->kind != CONTROL_MAILBOX_CONFIG_SET_ZERO &&
       request->kind != CONTROL_MAILBOX_CONFIG_CLEAR_FAULT &&
       request->kind != CONTROL_MAILBOX_CONFIG_SET_DIRECTION &&
       request->kind != CONTROL_MAILBOX_CONFIG_SAVE_DEVICE_FLASH &&
       request->kind != CONTROL_MAILBOX_CONFIG_SET_T_MAX &&
+      request->kind != CONTROL_MAILBOX_CONFIG_SET_NODE_ID &&
       request->kind != CONTROL_MAILBOX_CONFIG_SET_KP_MAX &&
       request->kind != CONTROL_MAILBOX_CONFIG_SET_KD_MAX)) return false;
   taskENTER_CRITICAL();
@@ -285,6 +297,10 @@ size_t motor_rt_copy_topology(motor_rt_topology_entry_t *out, size_t capacity) {
       strncpy(topo->model_name, in->model_name,
           sizeof(topo->model_name) - 1U);
       topo->model_name[sizeof(topo->model_name) - 1U] = '\0';
+    } else {
+      (void)motor_control_format_identity_diag(
+          g_motor_control, in->motor_id, topo->model_name,
+          sizeof(topo->model_name));
     }
     topo->capability_flags = in->capability_flags;
     topo->online = in->online;
@@ -439,11 +455,55 @@ static void convert_config(const control_mailbox_config_request_t *in,
   // kind 数值契约一致（1..6、8..14；7 是内核专用 READ_IDENTITY 不经
   // mailbox，上方 static_assert 编译期锁），两侧枚举类型独立故显式转换。
   out->kind = (motor_protocol_config_kind_t)in->kind;
+  if (in->kind == CONTROL_MAILBOX_CONFIG_SET_POSITION_LIMITS) {
+    out->position_limits.min_position_rad = in->value.position_limits.min_position_rad;
+    out->position_limits.max_position_rad = in->value.position_limits.max_position_rad;
+  }
+  if (in->kind == CONTROL_MAILBOX_CONFIG_SET_VELOCITY_LIMIT) out->max_velocity_rad_s = in->value.max_velocity_rad_s;
+  if (in->kind == CONTROL_MAILBOX_CONFIG_SET_TORQUE_LIMIT) out->max_torque_nm = in->value.max_torque_nm;
+  if (in->kind == CONTROL_MAILBOX_CONFIG_SET_SAFETY_PROTECT) out->safety_protect_raw = in->value.safety_protect_raw;
   if (in->kind == CONTROL_MAILBOX_CONFIG_SET_DIRECTION) out->direction_raw = in->value.direction_raw;
   if (in->kind == CONTROL_MAILBOX_CONFIG_SAVE_DEVICE_FLASH) out->save_slots = in->value.save_slots;
   if (in->kind == CONTROL_MAILBOX_CONFIG_SET_T_MAX) out->t_max_raw = in->value.t_max_raw;
+  if (in->kind == CONTROL_MAILBOX_CONFIG_SET_NODE_ID) out->new_node_id = in->value.new_node_id;
   if (in->kind == CONTROL_MAILBOX_CONFIG_SET_KP_MAX) out->kp_max_raw = in->value.kp_max_raw;
   if (in->kind == CONTROL_MAILBOX_CONFIG_SET_KD_MAX) out->kd_max_raw = in->value.kd_max_raw;
+}
+
+// 左右小腿偏航（28/35）已确认为 CERB R48；当 SDO 0x1008 自动识别失败时回退绑定为 cerb_r48_101。
+static const uint16_t kFallbackR48MotorIds[] = {28U, 35U};
+
+static const motor_protocol_model_profile_t *find_profile_by_name(
+    const char *name) {
+  const size_t count = motor_control_profile_count();
+  for (size_t i = 0U; i < count; ++i) {
+    const motor_protocol_model_profile_t *profile = motor_control_profile_at(i);
+    if (profile != nullptr && profile->model_name != nullptr &&
+        strcmp(profile->model_name, name) == 0) {
+      return profile;
+    }
+  }
+  return nullptr;
+}
+
+static void bind_fallback_r48_motors(uint32_t now_ms) {
+  for (size_t i = 0U;
+       i < sizeof(kFallbackR48MotorIds) / sizeof(kFallbackR48MotorIds[0]);
+       ++i) {
+    const uint16_t motor_id = kFallbackR48MotorIds[i];
+    if (!motor_control_is_identity_unresolved(g_motor_control, motor_id)) {
+      continue;
+    }
+    const motor_protocol_model_profile_t *r48 =
+        find_profile_by_name("cerb_r48_101");
+    if (r48 == nullptr) {
+      return;
+    }
+    taskENTER_CRITICAL();
+    (void)motor_control_bind_profile_ptr(
+        g_motor_control, motor_id, r48, now_ms);
+    taskEXIT_CRITICAL();
+  }
 }
 
 static void control_boundary(uint32_t now_ms) {
@@ -475,6 +535,8 @@ static void control_boundary(uint32_t now_ms) {
     convert_config(&request_in, &request);
     (void)motor_control_submit_config(g_motor_control, &request, now_ms);
   }
+
+  bind_fallback_r48_motors(now_ms);
 
   // boot 存储参数：Profile 未绑定的电机保留待套用位，后续边界自动重试。
   // 无记录（count=0）时也必须调用：内核据此把"记录已就位（哪怕是没有记录）"

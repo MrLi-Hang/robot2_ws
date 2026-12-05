@@ -81,6 +81,7 @@ void motor_control_on_raw_frame(motor_control_context_t *ctx,
           old->record_raw[MOTOR_PROTOCOL_PARAM_SLOT_NODE_ID] == node) {
         old->motor_id = old->node = node;
         old->profile = NULL; old->identity_read_done = false;
+        old->identity_read_result = 0U;
         old->identity_read_attempts = 0; old->identity_size = 0;
         old->policy_enable = old->motion_authorized = false;
         old->has_target = old->motion_enabled = old->enable_pending = false;
@@ -91,6 +92,17 @@ void motor_control_on_raw_frame(motor_control_context_t *ctx,
   const bool created = entry == NULL;
   if (!presence) {
     if (created) {
+      for (size_t i = 0; i < ctx->entry_count; ++i) {
+        motor_control_entry_t *old = &ctx->entries[i];
+        if (old->used && old->tx_active &&
+            old->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_NODE_ID &&
+            old->adapter == adapter && old->bus_index == frame->bus_index &&
+            old->tx_request.new_node_id == node) {
+          old->last_rx_tick_ms = frame->rx_tick_ms;
+          (void)motor_control_config_on_frame(ctx, old, frame);
+          return;
+        }
+      }
       // 可归属但不是"设备存在"证据（CERB SDO 应答）：没有表项就无处裁决，
       // 且不得凭一次杂散事务应答凭空造出一台电机。
       ctx->unknown_frame_count++;
@@ -168,6 +180,7 @@ void motor_control_on_raw_frame(motor_control_context_t *ctx,
     entry->identity_read_retry_tick_ms = 0U;
     entry->identity_size = 0U;
     entry->identity_read_overflow = false;
+    entry->identity_read_result = 0U;
     entry->profile = NULL;
     // 设备参数**结论**一并作废：重新上线要重新回读设备并比对（换机/厂家工具
     // 都可能改过设备里的值）。旧影子的换算值属于旧型号，不许留用。

@@ -96,6 +96,7 @@ static void finish_identity_read(motor_control_context_t *ctx,
     }
   }
   entry->identity_read_done = true;
+  entry->identity_read_result = result;
 
   const motor_protocol_model_profile_t *profile = NULL;
   if (read_ok) {
@@ -873,11 +874,13 @@ void motor_control_start_identity_read(motor_control_context_t *ctx,
       adapter->config_stage_count(entry->profile, &request) > 0U) {
     entry->identity_size = 0U;
     entry->identity_read_overflow = false;
+    entry->identity_read_result = 0U;
     (void)start_tx(ctx, entry, &request, now_ms);
     return;
   }
 
   entry->identity_read_done = true;
+  entry->identity_read_result = MOTOR_PROTOCOL_CONFIG_OK;
   const motor_protocol_model_profile_t *sole =
       motor_control_profile_sole(adapter);
   if (sole != NULL) {
@@ -926,9 +929,15 @@ static bool driver_device_config_allowed(const motor_control_context_t *ctx,
 
 static bool driver_device_config_tx(const motor_control_entry_t *entry) {
   return entry->tx_active &&
-      (entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_DIRECTION ||
+      (entry->tx_request_id & MOTOR_CONTROL_INTERNAL_REQUEST_ID_BASE) == 0U &&
+      (entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_POSITION_LIMITS ||
+      entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_VELOCITY_LIMIT ||
+      entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_TORQUE_LIMIT ||
+      entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_SAFETY_PROTECT ||
+      entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_DIRECTION ||
       entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SAVE_DEVICE_FLASH ||
       entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_T_MAX ||
+      entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_NODE_ID ||
       entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_KP_MAX ||
       entry->tx_kind == MOTOR_PROTOCOL_CONFIG_SET_KD_MAX);
 }
@@ -1073,21 +1082,58 @@ bool motor_control_submit_config(motor_control_context_t *ctx,
   }
 
   switch (request->kind) {
+  case MOTOR_PROTOCOL_CONFIG_SET_POSITION_LIMITS:
+  case MOTOR_PROTOCOL_CONFIG_SET_VELOCITY_LIMIT:
+  case MOTOR_PROTOCOL_CONFIG_SET_TORQUE_LIMIT:
+  case MOTOR_PROTOCOL_CONFIG_SET_SAFETY_PROTECT:
   case MOTOR_PROTOCOL_CONFIG_SET_DIRECTION:
   case MOTOR_PROTOCOL_CONFIG_SAVE_DEVICE_FLASH:
   case MOTOR_PROTOCOL_CONFIG_SET_T_MAX:
+  case MOTOR_PROTOCOL_CONFIG_SET_NODE_ID:
   case MOTOR_PROTOCOL_CONFIG_SET_KP_MAX:
   case MOTOR_PROTOCOL_CONFIG_SET_KD_MAX: {
-    const bool value_ok =
-        request->kind == MOTOR_PROTOCOL_CONFIG_SET_DIRECTION
-            ? request->direction_raw <= 1U
-            : request->kind == MOTOR_PROTOCOL_CONFIG_SAVE_DEVICE_FLASH
-                ? request->save_slots == MOTOR_PROTOCOL_PARAM_SAVE_SLOTS_MASK
-                : request->kind == MOTOR_PROTOCOL_CONFIG_SET_T_MAX
-                    ? (request->t_max_raw > 0U && request->t_max_raw <= 16777215U)
-                    : request->kind == MOTOR_PROTOCOL_CONFIG_SET_KP_MAX
-                        ? (request->kp_max_raw > 0U && request->kp_max_raw <= 16777215U)
-                        : (request->kd_max_raw > 0U && request->kd_max_raw <= 16777215U);
+    bool value_ok = false;
+    switch (request->kind) {
+    case MOTOR_PROTOCOL_CONFIG_SET_POSITION_LIMITS:
+      value_ok = isfinite(request->position_limits.min_position_rad) &&
+                 isfinite(request->position_limits.max_position_rad) &&
+                 request->position_limits.min_position_rad <
+                 request->position_limits.max_position_rad;
+      break;
+    case MOTOR_PROTOCOL_CONFIG_SET_VELOCITY_LIMIT:
+      value_ok = isfinite(request->max_velocity_rad_s) &&
+                 request->max_velocity_rad_s > 0.0f;
+      break;
+    case MOTOR_PROTOCOL_CONFIG_SET_TORQUE_LIMIT:
+      value_ok = isfinite(request->max_torque_nm) &&
+                 request->max_torque_nm > 0.0f;
+      break;
+    case MOTOR_PROTOCOL_CONFIG_SET_SAFETY_PROTECT:
+      value_ok = request->safety_protect_raw <= 1U;
+      break;
+    case MOTOR_PROTOCOL_CONFIG_SET_DIRECTION:
+      value_ok = request->direction_raw <= 1U;
+      break;
+    case MOTOR_PROTOCOL_CONFIG_SAVE_DEVICE_FLASH:
+      value_ok = request->save_slots == MOTOR_PROTOCOL_PARAM_SAVE_SLOTS_MASK;
+      break;
+    case MOTOR_PROTOCOL_CONFIG_SET_T_MAX:
+      value_ok = request->t_max_raw > 0U && request->t_max_raw <= 16777215U;
+      break;
+    case MOTOR_PROTOCOL_CONFIG_SET_NODE_ID:
+      value_ok = request->new_node_id >= 1U && request->new_node_id <= 64U &&
+                 (request->new_node_id == entry->motor_id ||
+                  motor_control_find_entry(ctx, request->new_node_id) == NULL);
+      break;
+    case MOTOR_PROTOCOL_CONFIG_SET_KP_MAX:
+      value_ok = request->kp_max_raw > 0U && request->kp_max_raw <= 16777215U;
+      break;
+    case MOTOR_PROTOCOL_CONFIG_SET_KD_MAX:
+      value_ok = request->kd_max_raw > 0U && request->kd_max_raw <= 16777215U;
+      break;
+    default:
+      break;
+    }
     if (!value_ok) {
       return reject_invalid(ctx, entry, request, now_ms);
     }

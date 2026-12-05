@@ -966,13 +966,12 @@ static motor_protocol_stage_outcome_t cerb_config_on_response(
     return response->data[0] == CERB_SDO_SCS_WRITE_ACK ? MOTOR_PROTOCOL_STAGE_ADVANCE
         : response->data[0] == CERB_SDO_CMD_ABORT ? MOTOR_PROTOCOL_STAGE_FAIL : MOTOR_PROTOCOL_STAGE_IGNORE;
   }
-  if ((request->kind == MOTOR_PROTOCOL_CONFIG_SET_T_MAX ||
-       request->kind == MOTOR_PROTOCOL_CONFIG_SET_KP_MAX ||
-       request->kind == MOTOR_PROTOCOL_CONFIG_SET_KD_MAX ||
-       request->kind == MOTOR_PROTOCOL_CONFIG_SET_NODE_ID) &&
-      response->can_id != expected_id && !(request->kind == MOTOR_PROTOCOL_CONFIG_SET_NODE_ID &&
-      stage == 0 && response->can_id == MOTOR_PROTOCOL_CERB_SDO_RESPONSE_ID_BASE + request->new_node_id))
+  const bool node_id_new_reply =
+      request->kind == MOTOR_PROTOCOL_CONFIG_SET_NODE_ID &&
+      response->can_id == MOTOR_PROTOCOL_CERB_SDO_RESPONSE_ID_BASE + request->new_node_id;
+  if (response->can_id != expected_id && !node_id_new_reply) {
     return MOTOR_PROTOCOL_STAGE_IGNORE;
+  }
   if (response->dlc != 8U) {
     return MOTOR_PROTOCOL_STAGE_RETRY;
   }

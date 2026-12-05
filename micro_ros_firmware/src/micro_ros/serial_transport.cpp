@@ -10,6 +10,8 @@
 
 static_assert(CDC_TRANSMIT_QUEUE_BUFFER_SIZE >= 4096,
     "USB CDC TX queue must hold a complete reliable telemetry publication");
+static_assert(CDC_RECEIVE_QUEUE_BUFFER_SIZE >= 4096,
+    "USB CDC RX queue must hold multi-packet 37-motor commands without overflow");
 
 #if defined(USBCON) && defined(USE_USB_HS) && defined(USE_USB_HS_IN_FS)
 // STM32H723 USB_OTG_HS FIFO SRAM 仅 4096 B (1024 words)；stm32duino 在 HS-in-FS 下
@@ -19,6 +21,7 @@ static constexpr uint16_t kUsbTx0FifoWords = 64U;
 static constexpr uint16_t kUsbTx1FifoWords = 16U;   // EP1 为 OUT，按 RM0468 最小 16 words 占位
 static constexpr uint16_t kUsbTx2FifoWords = 512U;  // CDC_IN_EP (0x82): 2048 B
 static constexpr uint16_t kUsbTx3FifoWords = 16U;   // CDC_CMD_EP (0x83): 64 B (>=16)
+static constexpr uint16_t kUsbTxChunkMaxBytes = 500U;
 static_assert(kUsbTx0FifoWords >= 16U && kUsbTx1FifoWords >= 16U &&
               kUsbTx2FifoWords >= 16U && kUsbTx3FifoWords >= 16U,
     "RM0468 requires every DWC2 TX FIFO >= 16 words");
@@ -32,6 +35,9 @@ USBD_StatusTypeDef __real_USBD_LL_Init(USBD_HandleTypeDef *pdev);
 USBD_StatusTypeDef __wrap_USBD_LL_Init(USBD_HandleTypeDef *pdev) {
   const USBD_StatusTypeDef status = __real_USBD_LL_Init(pdev);
   if (status == USBD_OK) {
+    // RM0468: 复位后 RCC_AHB1LPENR.USB1OTGHSULPILPEN 默认为 1；HS-in-FS 下若不关闭，
+    // CPU 进入 WFI/WFE 睡眠时会把 USB_OTG_HS 切到不存在的 ULPI 时钟导致 USB 断链。
+    __HAL_RCC_USB1_OTG_HS_ULPI_CLK_SLEEP_DISABLE();
     HAL_PCDEx_SetRxFiFo(&g_hpcd, kUsbRxFifoWords);
     HAL_PCDEx_SetTxFiFo(&g_hpcd, 0U, kUsbTx0FifoWords);
     HAL_PCDEx_SetTxFiFo(&g_hpcd, 1U, kUsbTx1FifoWords);
@@ -42,16 +48,30 @@ USBD_StatusTypeDef __wrap_USBD_LL_Init(USBD_HandleTypeDef *pdev) {
   }
   return status;
 }
+uint8_t __wrap_USBD_CDC_ClearBuffer(USBD_HandleTypeDef *pdev) {
+  (void)pdev;
+  return (uint8_t)USBD_OK;
+}
+uint8_t *__real_CDC_TransmitQueue_ReadBlock(CDC_TransmitQueue_TypeDef *queue, uint16_t *size);
+uint8_t *__wrap_CDC_TransmitQueue_ReadBlock(CDC_TransmitQueue_TypeDef *queue, uint16_t *size) {
+  uint8_t *ptr = __real_CDC_TransmitQueue_ReadBlock(queue, size);
+  if (size != nullptr && *size > kUsbTxChunkMaxBytes) {
+    *size = kUsbTxChunkMaxBytes;
+    if (queue != nullptr) {
+      queue->reserved = kUsbTxChunkMaxBytes;
+    }
+  }
+  return ptr;
+}
 }
 #endif
-static bool g_budget_active = false;
-static uint32_t g_write_deadline = 0U;
-static constexpr uint32_t kWriteBudgetMs = 5U;
-void serial_transport_send_begin(void) {
-  g_write_deadline = millis() + kWriteBudgetMs;
-  g_budget_active = true;
-}
-void serial_transport_send_end(void) { g_budget_active = false; }
+static constexpr uint32_t kWriteBudgetMs = 25U;
+static constexpr size_t kMinFrameHeadroomBytes = 4096U;
+static constexpr uint8_t kXrceFramingBeginFlag = 0x7EU;
+static_assert(CDC_TRANSMIT_QUEUE_BUFFER_SIZE >= kMinFrameHeadroomBytes * 2U,
+    "USB CDC TX queue must have headroom for atomic whole-frame writes");
+void serial_transport_send_begin(void) {}
+void serial_transport_send_end(void) {}
 
 static size_t bounded_write(uxrCustomTransport *transport,
     const uint8_t *data, size_t size, uint8_t *error) {
@@ -65,7 +85,12 @@ static size_t bounded_write(uxrCustomTransport *transport,
     },
     [](void *) { delay(1U); },
   };
-  const uint32_t deadline = g_budget_active ? g_write_deadline : millis() + kWriteBudgetMs;
+  const uint32_t deadline = millis() + kWriteBudgetMs;
+  if (size > 0U && data[0] == kXrceFramingBeginFlag &&
+      !serial_write_wait_space(&ports, kMinFrameHeadroomBytes, deadline)) {
+    *error = 1U;
+    return 0U;
+  }
   const size_t sent = serial_write_until(&ports, data, size, deadline);
   *error = sent == size ? 0U : 1U;
   return sent;

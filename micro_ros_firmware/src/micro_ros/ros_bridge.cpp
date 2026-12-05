@@ -36,6 +36,7 @@ static bool g_node_up = false;
 static bool g_lifecycle_up = false;
 static bool g_executor_up = false;
 static bool g_timer_up = false;
+static bool g_ever_activated = false;
 
 static size_t executor_handle_count() {
   // 1 timer + motor_bridge subs + param_bridge services + 3 lifecycle services
@@ -48,6 +49,7 @@ static int on_lifecycle_configure(void) {
 }
 
 static int on_lifecycle_activate(void) {
+  g_ever_activated = true;
   motor_rt_set_agent_connected(true);
   return RCL_RET_OK;
 }
@@ -79,7 +81,10 @@ static void bridge_timer_cb(rcl_timer_t *timer, int64_t last_call_time) {
 }
 
 void ros_bridge_destroy() {
-  motor_rt_set_agent_connected(false);
+  if (g_ever_activated) {
+    motor_rt_set_agent_connected(false);
+    g_ever_activated = false;
+  }
   motor_rt_set_clock_valid(false);
   time_sync_reset();
   if (g_support_up) {

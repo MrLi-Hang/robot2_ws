@@ -577,10 +577,59 @@ static bool entry_push_mit(motor_control_context_t *ctx,
 }
 
 // 施加一个目标：限位/峰值钳制 → 使能序列 → MIT 组帧入队。
+static bool snapshot_contains(const motor_control_command_snapshot_t *snapshot,
+    uint16_t motor_id, const motor_control_snapshot_target_t **out);
+
+static uint8_t enable_bus_lowest_pending(const motor_control_context_t *ctx,
+    const motor_control_command_snapshot_t *snapshot, uint32_t now_ms) {
+  uint8_t min_bus = UINT8_MAX;
+  for (size_t i = 0U; i < ctx->entry_count; ++i) {
+    const motor_control_entry_t *e = &ctx->entries[i];
+    if (!e->used || e->motion_enabled || !entry_target_eligible(e) ||
+        !entry_may_move(ctx, e, now_ms)) {
+      continue;
+    }
+    if (snapshot != NULL) {
+      const motor_control_snapshot_target_t *dummy = NULL;
+      if (!snapshot_contains(snapshot, e->motor_id, &dummy)) {
+        continue;
+      }
+    } else if (!e->has_target) {
+      continue;
+    }
+    if (e->bus_index < min_bus) {
+      min_bus = e->bus_index;
+    }
+  }
+  return min_bus;
+}
+
+static bool enable_bus_can_emit(motor_control_context_t *ctx,
+    uint8_t bus_index, const motor_control_command_snapshot_t *snapshot,
+    uint32_t now_ms) {
+  if (ctx->enable_bus_active &&
+      !tick_elapsed(now_ms, ctx->enable_bus_tick_ms,
+          MOTOR_CONTROL_ENABLE_BUS_INTERVAL_MS)) {
+    return bus_index == ctx->enable_bus_index;
+  }
+  ctx->enable_bus_active = false;
+  return bus_index == enable_bus_lowest_pending(ctx, snapshot, now_ms);
+}
+
+static void enable_bus_note_emit(motor_control_context_t *ctx,
+    uint8_t bus_index, uint32_t now_ms) {
+  if (!ctx->enable_bus_active) {
+    ctx->enable_bus_active = true;
+    ctx->enable_bus_index = bus_index;
+    ctx->enable_bus_tick_ms = now_ms;
+  }
+}
+
 // 调用方必须先过 entry_target_eligible 与 entry_may_move。
 static void entry_apply_target(motor_control_context_t *ctx,
     motor_control_entry_t *entry, size_t index,
     float position, float velocity, float effort,
+    const motor_control_command_snapshot_t *snapshot,
     uint32_t now_ms, bool emit) {
   // Policy 软件限位（Vaxor，打包前钳制——ARD §26.1）；限位标志逐拍重算，
   // 不粘滞（目标回到限内即清除）。
@@ -665,6 +714,9 @@ static void entry_apply_target(motor_control_context_t *ctx,
 
   // 使能时序：未使能先发使能帧；有整定门的协议在本窗内不发运动目标。
   if (!entry->motion_enabled) {
+    if (!enable_bus_can_emit(ctx, entry->bus_index, snapshot, now_ms)) {
+      return;
+    }
     motor_protocol_tx_frame_t enable_frame = {0};
     motor_protocol_model_profile_t effective;
     const motor_protocol_model_profile_t *eff_profile =
@@ -684,6 +736,7 @@ static void entry_apply_target(motor_control_context_t *ctx,
     if (!motor_control_push_tx(ctx, &enable_frame)) {
       return;
     }
+    enable_bus_note_emit(ctx, entry->bus_index, now_ms);
     entry->motion_enabled = true;
     entry->last_commanded_tick_ms = now_ms;
     // 使能帧已出队：此前挂起的软停/失能重试帧是过期意图，不得在其后
@@ -819,7 +872,7 @@ static bool apply_command_snapshot(
       continue;
     }
     entry_apply_target(ctx, entry, i, target->position_rad, target->velocity_rad_s,
-        target->effort_nm, now_ms, emit);
+        target->effort_nm, snapshot, now_ms, emit);
   }
   return true;
 }
@@ -857,14 +910,15 @@ void motor_control_hold_step(motor_control_context_t *ctx, uint32_t now_ms) {
     if (!entry->has_target) {
       continue;
     }
-    if (entry->fresh_target_pending && entry_may_move(ctx, entry, now_ms)) {
+    if ((entry->fresh_target_pending || !entry->motion_enabled) &&
+        entry_may_move(ctx, entry, now_ms)) {
       entry_apply_target(ctx, entry, i, entry->target_position_rad,
-          entry->target_velocity_rad_s, entry->target_effort_nm, now_ms, true);
+          entry->target_velocity_rad_s, entry->target_effort_nm, NULL, now_ms, true);
       continue;
     }
-    // 两个"别的意图优先"的窗口：整定窗内不发运动目标；有挂起的 P0
+    // 未使能（错峰排队中）/整定窗内不发运动目标；有挂起的 P0
     // （软停/失能/使能重试）时必须让安全帧先出去。
-    if (entry->enable_pending || entry->p0_pending) {
+    if (!entry->motion_enabled || entry->enable_pending || entry->p0_pending) {
       continue;
     }
     if (!entry_may_move(ctx, entry, now_ms)) {
@@ -1431,6 +1485,95 @@ size_t motor_control_copy_topology(motor_control_context_t *ctx,
     t->lifecycle = entry->lifecycle;
   }
   return count;
+}
+
+static size_t diag_copy_str(char *out, size_t capacity, const char *text) {
+  size_t len = 0U;
+  while (text[len] != '\0' && len + 1U < capacity) {
+    out[len] = text[len];
+    ++len;
+  }
+  out[len] = '\0';
+  return len;
+}
+
+size_t motor_control_format_identity_diag(const motor_control_context_t *ctx,
+    uint16_t motor_id, char *out, size_t capacity) {
+  if (out == NULL || capacity == 0U) {
+    return 0U;
+  }
+  out[0] = '\0';
+  if (ctx == NULL) {
+    return 0U;
+  }
+  const motor_control_entry_t *entry = NULL;
+  for (size_t i = 0U; i < ctx->entry_count; ++i) {
+    if (ctx->entries[i].used && ctx->entries[i].motor_id == motor_id) {
+      entry = &ctx->entries[i];
+      break;
+    }
+  }
+  if (entry == NULL || entry->profile != NULL) {
+    return 0U;
+  }
+  if (!entry->identity_read_done) {
+    return diag_copy_str(out, capacity, "?sdo:pending");
+  }
+  if (entry->identity_read_overflow) {
+    return diag_copy_str(out, capacity, "?sdo:overflow");
+  }
+  if (entry->identity_read_result != MOTOR_PROTOCOL_CONFIG_OK) {
+    if (entry->identity_read_result == MOTOR_PROTOCOL_CONFIG_TIMEOUT) {
+      return diag_copy_str(out, capacity, "?sdo:timeout");
+    }
+    size_t pos = diag_copy_str(out, capacity, "?sdo:err_");
+    uint16_t code = entry->identity_read_result;
+    char digits[6];
+    size_t d = 0U;
+    do {
+      digits[d++] = (char)('0' + (code % 10U));
+      code /= 10U;
+    } while (code > 0U && d < sizeof(digits));
+    while (d > 0U && pos + 1U < capacity) {
+      out[pos++] = digits[--d];
+    }
+    out[pos] = '\0';
+    return pos;
+  }
+  size_t raw_len = entry->identity_size;
+  if (raw_len > MOTOR_CONTROL_IDENTITY_CAPACITY) {
+    raw_len = MOTOR_CONTROL_IDENTITY_CAPACITY;
+  }
+  while (raw_len > 0U && entry->identity[raw_len - 1U] == '\0') {
+    --raw_len;
+  }
+  if (raw_len == 0U) {
+    return diag_copy_str(out, capacity, "?id:<empty>");
+  }
+  size_t pos = diag_copy_str(out, capacity, "?id:");
+  for (size_t i = 0U; i < raw_len && pos + 1U < capacity; ++i) {
+    const uint8_t b = entry->identity[i];
+    out[pos++] = (b >= 0x20U && b <= 0x7EU) ? (char)b : '.';
+  }
+  out[pos] = '\0';
+  return pos;
+}
+
+bool motor_control_is_identity_unresolved(const motor_control_context_t *ctx,
+    uint16_t motor_id) {
+  if (ctx == NULL) {
+    return false;
+  }
+  for (size_t i = 0U; i < ctx->entry_count; ++i) {
+    const motor_control_entry_t *entry = &ctx->entries[i];
+    if (entry->used && entry->motor_id == motor_id) {
+      return entry->online && entry->profile == NULL &&
+             entry->identity_read_done && !entry->tx_active &&
+             (entry->lifecycle == MOTOR_CONTROL_LIFECYCLE_DISCOVERED ||
+              entry->lifecycle == MOTOR_CONTROL_LIFECYCLE_IDENTIFYING);
+    }
+  }
+  return false;
 }
 
 size_t motor_control_drain_events(motor_control_context_t *ctx,

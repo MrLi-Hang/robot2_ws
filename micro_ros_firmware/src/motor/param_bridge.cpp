@@ -110,18 +110,15 @@ static bool wait_config_tx(uint32_t req_id, uint32_t timeout_ms, uint16_t &reaso
     motor_control_event_t events[16];
     const size_t count = motor_rt_drain_events(events, 16U);
     for (size_t i = 0U; i < count; ++i) {
-      if (events[i].type == MOTOR_CONTROL_EVENT_CONFIG_RESULT &&
-          events[i].request_id == req_id) {
-        reason_out = events[i].reason;
-        g_pending_tx_id = 0U;
-        return true;
-      }
+      // 必须转发同批全部事件（含 FAULT/OFFLINE/DISABLE 等安全事件），禁止吞没。
+      motor_bridge_publish_event(&events[i]);
     }
     if (g_pending_tx_done && g_pending_tx_id == req_id) {
       reason_out = g_pending_tx_reason;
       g_pending_tx_id = 0U;
       return true;
     }
+    motor_bridge_publish_motion_if_due();
     vTaskDelay(pdMS_TO_TICKS(1U));
   }
   g_pending_tx_id = 0U;
@@ -305,7 +302,16 @@ static void execute_config_cb(const void *req_in, void *res_out) {
       return;
     }
     uint16_t completed = 0U, failed = 0U, last_err = 0U;
+    const uint32_t batch_budget_ms = req.timeout_ms == 0U ? 2000U
+        : (req.timeout_ms < 500U ? 500U : (req.timeout_ms > 2000U ? 2000U : req.timeout_ms));
+    const uint32_t batch_deadline = millis() + batch_budget_ms;
     for (size_t i = 0U; i < r.count; ++i) {
+      const int32_t remaining_ms = static_cast<int32_t>(batch_deadline - millis());
+      if (remaining_ms <= 0) {
+        failed += static_cast<uint16_t>(r.count - i);
+        last_err = kTimeout;
+        break;
+      }
       const auto &t = r.targets.data[i];
       const auto *v = find_view(t.motor_id);
       if (!v || !v->bound || !v->device_side_limits || v->enable) {
@@ -326,7 +332,9 @@ static void execute_config_cb(const void *req_in, void *res_out) {
         ++failed; last_err = kSubmitFailed; continue;
       }
       uint16_t reason = 0U;
-      if (!wait_config_tx(tx_id, req.timeout_ms, reason)) {
+      const uint32_t step_timeout = static_cast<uint32_t>(remaining_ms) < 500U
+          ? static_cast<uint32_t>(remaining_ms) : 500U;
+      if (!wait_config_tx(tx_id, step_timeout, reason)) {
         ++failed; last_err = kTimeout; continue;
       }
       if (reason == MOTOR_PROTOCOL_CONFIG_OK) ++completed;

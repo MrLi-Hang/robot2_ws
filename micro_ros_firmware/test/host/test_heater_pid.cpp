@@ -28,5 +28,25 @@ int main() {
   heater_pid_state_t warm{};
   (void)heater_pid_update(&warm, 39.0f);
   assert(near(heater_pid_update(&warm, 39.0f), 200.0f));
+
+  // P0 #2: NaN / Inf / -105°C(0x800) / 超温硬关断 >=55°C / 过低 <-20°C 必须清零状态并返回 0。
+  heater_pid_state_t fault = warm;
+  assert(near(heater_pid_update(&fault, NAN), 0.0f));
+  assert(near(fault.err_l, 0.0f) && near(fault.err_ll, 0.0f));
+  fault = warm;
+  assert(near(heater_pid_update(&fault, INFINITY), 0.0f));
+  assert(near(fault.err_l, 0.0f) && near(fault.err_ll, 0.0f));
+  fault = warm;
+  assert(near(heater_pid_update(&fault, -INFINITY), 0.0f));
+  assert(near(fault.err_l, 0.0f) && near(fault.err_ll, 0.0f));
+  fault = warm;
+  assert(near(heater_pid_update(&fault, -105.0f), 0.0f));
+  assert(near(fault.err_l, 0.0f) && near(fault.err_ll, 0.0f));
+  fault = warm;
+  assert(near(heater_pid_update(&fault, -20.1f), 0.0f));
+  assert(near(fault.err_l, 0.0f) && near(fault.err_ll, 0.0f));
+  fault = warm;
+  assert(near(heater_pid_update(&fault, 55.0f), 0.0f));
+  assert(near(fault.err_l, 0.0f) && near(fault.err_ll, 0.0f));
   return 0;
 }

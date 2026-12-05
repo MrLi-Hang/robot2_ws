@@ -16,9 +16,9 @@ typedef struct {
   bool stable;
 } clock_health_t;
 void clock_health_init(clock_health_t *clock);
-// offset = 本次 epoch - 本次 uint32 MCU tick * 1e6；内部锚点处理 tick 回绕。
+// 直接接收非零 epoch_ns（允许无 RTC 主机下 epoch_ns <= now_ms * 1e6）；内部锚点处理 tick 回绕。
 void clock_health_update(clock_health_t *clock, uint32_t now_ms,
-    bool sync_ok, int64_t offset_ns);
+    bool sync_ok, uint64_t epoch_ns);
 bool clock_health_valid(const clock_health_t *clock, uint32_t now_ms);
 bool clock_health_map_sample(const clock_health_t *clock,
     uint32_t sample_tick_ms, uint32_t now_ms, uint64_t *epoch_ns);

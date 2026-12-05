@@ -18,6 +18,9 @@ typedef struct {
 // （PWM 500Hz/ARR=10000，500 即占空比上限 5%）。
 float heater_pid_update(heater_pid_state_t *state, float measured_c);
 
+// 清零加热 PID 历史误差状态（传感器超时或故障恢复时调用）。
+void heater_pid_reset(heater_pid_state_t *state);
+
 // TIM3_CH4/PB1 初始化（500Hz、初始占空比 0）。
 void heater_init(void);
 

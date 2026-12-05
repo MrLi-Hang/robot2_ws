@@ -1239,6 +1239,55 @@ static void test_identity_read_failure_retries_then_unbinds() {
   }
 }
 
+static void test_identity_diag_formats_bound_unknown_and_timeout() {
+  motor_control_context_t ctx;
+  motor_control_init(&ctx, g_adapters, 2);
+
+  // 1) 已绑定电机返回 0 且空串
+  motor_protocol_raw_frame_t bound = cerb_feedback(3, 100);
+  motor_control_on_raw_frame(&ctx, &bound);
+  feed_identity(&ctx, 3, "R48LITE_V2", 101);
+  char buf[32] = "dirty";
+  assert(motor_control_format_identity_diag(&ctx, 3, buf, sizeof(buf)) == 0U);
+  assert(buf[0] == '\0');
+
+  // 2) 读回未知字符串 -> ?id:<raw>，且在离线前处于未识别待绑定态
+  motor_protocol_raw_frame_t unknown = cerb_feedback(4, 200);
+  motor_control_on_raw_frame(&ctx, &unknown);
+  feed_identity(&ctx, 4, "R48LITE_V1", 201);
+  assert(entry_of(&ctx, 4)->profile == NULL);
+  const size_t len_id =
+      motor_control_format_identity_diag(&ctx, 4, buf, sizeof(buf));
+  assert(strcmp(buf, "?id:R48LITE_V1") == 0);
+  assert(len_id == strlen("?id:R48LITE_V1"));
+  assert(!motor_control_is_identity_unresolved(&ctx, 3));
+  assert(motor_control_is_identity_unresolved(&ctx, 4));
+  const motor_protocol_model_profile_t *r48 = motor_control_profile_by_identity(
+      &motor_protocol_cerb_adapter, (const uint8_t *)"R48LITE_V2", 10U);
+  assert(r48 != NULL);
+  assert(motor_control_bind_profile_ptr(&ctx, 4, r48, 202));
+  assert(!motor_control_is_identity_unresolved(&ctx, 4));
+  assert(entry_of(&ctx, 4)->lifecycle == MOTOR_CONTROL_LIFECYCLE_READY_DISABLED);
+
+  // 3) SDO 超时耗尽 -> ?sdo:timeout
+  motor_protocol_raw_frame_t timeout_f = cerb_feedback(9, 300);
+  motor_control_on_raw_frame(&ctx, &timeout_f);
+  for (uint32_t t = 310U; t <= 3200U; t += 10U) {
+    if (t % 20U == 0U) {
+      motor_protocol_raw_frame_t hb = cerb_feedback(9, t);
+      motor_control_on_raw_frame(&ctx, &hb);
+    }
+    motor_control_service(&ctx, t);
+  }
+  assert(entry_of(&ctx, 9)->identity_read_done);
+  assert(entry_of(&ctx, 9)->profile == NULL);
+  const size_t len_to =
+      motor_control_format_identity_diag(&ctx, 9, buf, sizeof(buf));
+  assert(strcmp(buf, "?sdo:timeout") == 0);
+  assert(len_to == strlen("?sdo:timeout"));
+  assert(motor_control_is_identity_unresolved(&ctx, 9));
+}
+
 
 // 重连重新识别：profile 不沿用旧读数，重新读身份后才回到可绑定态。
 static void test_reconnect_reidentifies_device() {
@@ -3143,6 +3192,7 @@ static void run_all_tests() {
   test_p0_tx_slot_on_retry_reencode();
   test_stale_pending_disable_cleared_by_enable();
   test_state_copies_sorted_by_motor_id();
+  test_identity_diag_formats_bound_unknown_and_timeout();
 }
 
 
@@ -5715,6 +5765,248 @@ static void test_cerb_spring_torque_uses_wire_clamped_kp_and_torque_limit() {
   assert((entry_of(&ctx, 7U)->limit_flags & MOTOR_PROTOCOL_LIMIT_SPRING) != 0U);
 }
 
+static void test_execute_config_five_kinds_and_node_id_routing() {
+  motor_control_context_t ctx;
+  motor_control_init(&ctx, g_adapters, 2);
+  bring_cerb_to_ready(&ctx, 5, "cerb_r58_101", 100);
+  bring_cerb_to_ready(&ctx, 6, "cerb_r58_101", 101);
+  // 设备写配置要求电机处于失能态（!policy_enable）。
+  motor_protocol_config_request_t dis = {};
+  dis.request_id = 500U; dis.motor_id = 5U;
+  dis.kind = MOTOR_PROTOCOL_CONFIG_SET_ENABLE; dis.enable = false;
+  assert(motor_control_submit_config(&ctx, &dis, 130));
+  dis.request_id = 5001U; dis.motor_id = 6U;
+  assert(motor_control_submit_config(&ctx, &dis, 131));
+  motor_control_service(&ctx, 132);
+  motor_protocol_tx_frame_t tx[8];
+  (void)flush_tx(&ctx, tx, 8);
+  const motor_control_entry_t *e5 = entry_of(&ctx, 5);
+
+  // 1) SET_POSITION_LIMITS 放行，且期间 12B 反馈不消耗重试次数
+  motor_protocol_config_request_t pos_req = {};
+  pos_req.request_id = 501U;
+  pos_req.motor_id = 5U;
+  pos_req.kind = MOTOR_PROTOCOL_CONFIG_SET_POSITION_LIMITS;
+  pos_req.position_limits.min_position_rad = -1.0f;
+  pos_req.position_limits.max_position_rad = 1.0f;
+  assert(motor_control_submit_config(&ctx, &pos_req, 200));
+  motor_control_service(&ctx, 201);
+  assert(flush_tx(&ctx, tx, 8) >= 1);
+  motor_protocol_raw_frame_t fb = cerb_feedback(5, 200);
+  fb.rx_tick_ms = 202;
+  motor_control_on_raw_frame(&ctx, &fb);
+  assert(e5->tx_active && e5->tx_retries == 0U);
+  // 完成阶段 0 和 1 的 SDO 应答
+  uint8_t ack0[8] = {0x60, 0x7D, 0x60, 0x01, 0, 0, 0, 0};
+  motor_protocol_raw_frame_t sdo = raw_frame(0, 0x585, 8, ack0, 203);
+  motor_control_on_raw_frame(&ctx, &sdo);
+  motor_control_service(&ctx, 203);
+  assert(flush_tx(&ctx, tx, 8) >= 1);
+  uint8_t ack1[8] = {0x60, 0x7D, 0x60, 0x02, 0, 0, 0, 0};
+  sdo = raw_frame(0, 0x585, 8, ack1, 204);
+  motor_control_on_raw_frame(&ctx, &sdo);
+  motor_control_service(&ctx, 204);
+  assert(flush_tx(&ctx, tx, 8) >= 1);
+  // 阶段 2/3 readback: 0x607D:01 & :02 (min=-1 rad -> -57296 mdeg? let's just abort or finish)
+  // 用 SDO abort 干净结束其余读回阶段即可验证提交流程；下面直接测撞号与新节点号路由。
+  uint8_t abort_sdo[8] = {0x80, 0x7D, 0x60, 0x01, 0, 0, 0, 0};
+  sdo = raw_frame(0, 0x585, 8, abort_sdo, 205);
+  motor_control_on_raw_frame(&ctx, &sdo);
+  assert(!e5->tx_active);
+
+  // 2) SET_VELOCITY_LIMIT, SET_TORQUE_LIMIT, SET_SAFETY_PROTECT 均放行
+  motor_protocol_config_request_t vel_req = {};
+  vel_req.request_id = 502U; vel_req.motor_id = 5U;
+  vel_req.kind = MOTOR_PROTOCOL_CONFIG_SET_VELOCITY_LIMIT;
+  vel_req.max_velocity_rad_s = 2.0f;
+  assert(motor_control_submit_config(&ctx, &vel_req, 210));
+  motor_control_service(&ctx, 210);
+  assert(flush_tx(&ctx, tx, 8) >= 1);
+  sdo = raw_frame(0, 0x585, 8, abort_sdo, 211);
+  motor_control_on_raw_frame(&ctx, &sdo);
+  assert(!e5->tx_active);
+
+  motor_protocol_config_request_t tq_req = {};
+  tq_req.request_id = 503U; tq_req.motor_id = 5U;
+  tq_req.kind = MOTOR_PROTOCOL_CONFIG_SET_TORQUE_LIMIT;
+  tq_req.max_torque_nm = 5.0f;
+  assert(motor_control_submit_config(&ctx, &tq_req, 220));
+  motor_control_service(&ctx, 220);
+  assert(flush_tx(&ctx, tx, 8) >= 1);
+  sdo = raw_frame(0, 0x585, 8, abort_sdo, 221);
+  motor_control_on_raw_frame(&ctx, &sdo);
+  assert(!e5->tx_active);
+
+  motor_protocol_config_request_t sp_req = {};
+  sp_req.request_id = 504U; sp_req.motor_id = 5U;
+  sp_req.kind = MOTOR_PROTOCOL_CONFIG_SET_SAFETY_PROTECT;
+  sp_req.safety_protect_raw = 0U;
+  assert(motor_control_submit_config(&ctx, &sp_req, 230));
+  motor_control_service(&ctx, 230);
+  assert(flush_tx(&ctx, tx, 8) >= 1);
+  sdo = raw_frame(0, 0x585, 8, abort_sdo, 231);
+  motor_control_on_raw_frame(&ctx, &sdo);
+  assert(!e5->tx_active);
+
+  // 3) SET_NODE_ID 撞号拒绝（目标 6 已存在），不撞号（7）放行且 0x587 应答可路由到 5 号表项
+  motor_protocol_config_request_t nid_dup = {};
+  nid_dup.request_id = 505U; nid_dup.motor_id = 5U;
+  nid_dup.kind = MOTOR_PROTOCOL_CONFIG_SET_NODE_ID;
+  nid_dup.new_node_id = 6U;
+  assert(!motor_control_submit_config(&ctx, &nid_dup, 240));
+
+  motor_protocol_config_request_t nid_ok = {};
+  nid_ok.request_id = 506U; nid_ok.motor_id = 5U;
+  nid_ok.kind = MOTOR_PROTOCOL_CONFIG_SET_NODE_ID;
+  nid_ok.new_node_id = 7U;
+  assert(motor_control_submit_config(&ctx, &nid_ok, 250));
+  motor_control_service(&ctx, 250);
+  assert(flush_tx(&ctx, tx, 8) >= 1);
+  uint8_t nid_ack[8] = {0x60, 0x30, 0x25, 0x00, 0, 0, 0, 0};
+  motor_protocol_raw_frame_t new_sdo = raw_frame(0, 0x587, 8, nid_ack, 251);
+  motor_control_on_raw_frame(&ctx, &new_sdo);
+  assert(e5->tx_stage == 1U);
+}
+
+static size_t count_motion_enabled(const motor_control_context_t *ctx) {
+  size_t n = 0U;
+  for (size_t i = 0U; i < ctx->entry_count; ++i) {
+    if (ctx->entries[i].used && ctx->entries[i].motion_enabled) {
+      ++n;
+    }
+  }
+  return n;
+}
+
+static void test_enable_stagger_by_can_bus() {
+  motor_control_context_t ctx;
+  motor_control_init(&ctx, g_adapters, 2);
+  auto vaxor_reply_bus = [](uint8_t bus, uint16_t node, uint32_t tick) {
+    motor_protocol_joint_state_t wire = {0.0, 0.0, 0.0};
+    uint8_t data[12];
+    motor_protocol_pack_vaxor_reply(node, &wire, data);
+    return raw_frame(bus, motor_protocol_vaxor_reply_id(node), 12, data, tick);
+  };
+  // 故意按 bus 3, 2, 1, 0 逆序注册，验证按 bus_index 升序 0->1->2->3 错峰。
+  for (uint16_t id = 1U; id <= 8U; ++id) {
+    const uint8_t bus = (uint8_t)(3U - (id - 1U) / 2U);
+    motor_protocol_raw_frame_t f = vaxor_reply_bus(bus, id, 95U);
+    motor_control_on_raw_frame(&ctx, &f);
+    motor_control_service(&ctx, 96U);
+    motor_protocol_raw_frame_t f2 = vaxor_reply_bus(bus, id, 96U);
+    motor_control_on_raw_frame(&ctx, &f2);
+  }
+  motor_control_set_agent_connected(&ctx, true, 96U);
+  assert(motor_control_set_authorization(&ctx, true, 96U));
+  for (uint16_t id = 1U; id <= 8U; ++id) {
+    enable_test_motor(&ctx, id, 98U);
+  }
+  motor_protocol_tx_frame_t dump[MOTOR_CONTROL_MAX_TX_PENDING];
+  (void)flush_tx(&ctx, dump, MOTOR_CONTROL_MAX_TX_PENDING);
+
+  auto feed_and_snap = [&](uint32_t t, uint32_t seq) {
+    for (uint16_t id = 1U; id <= 8U; ++id) {
+      const uint8_t bus = (uint8_t)(3U - (id - 1U) / 2U);
+      motor_protocol_raw_frame_t fb = vaxor_reply_bus(bus, id, t);
+      motor_control_on_raw_frame(&ctx, &fb);
+    }
+    motor_control_command_snapshot_t s = make_snapshot(seq, t);
+    for (uint16_t id = 1U; id <= 8U; ++id) {
+      snapshot_add(&s, id, 0.1f, 0.0f, 0.0f);
+    }
+    assert(motor_control_apply_command_snapshot(&ctx, &s, t));
+  };
+
+  // t=100ms：仅 bus 0（id 7, 8）使能。
+  feed_and_snap(100U, 1U);
+  assert(count_motion_enabled(&ctx) == 2U);
+  assert(entry_of(&ctx, 7)->motion_enabled && entry_of(&ctx, 8)->motion_enabled);
+  assert(!entry_of(&ctx, 5)->motion_enabled && !entry_of(&ctx, 1)->motion_enabled);
+  assert(count_tx_class(&ctx, MOTOR_PROTOCOL_TX_CLASS_P0) == 2U);
+
+  // 500ms 窗口内（120..580ms）：始终保持仅 bus 0。
+  uint32_t seq = 2U;
+  for (uint32_t t = 120U; t <= 580U; t += 20U) {
+    feed_and_snap(t, seq++);
+    (void)flush_tx(&ctx, dump, MOTOR_CONTROL_MAX_TX_PENDING);
+    assert(count_motion_enabled(&ctx) == 2U);
+  }
+
+  // t=600ms（100 + 500）：放行 bus 1（id 5, 6）。
+  motor_control_hold_step(&ctx, 600U);
+  assert(count_motion_enabled(&ctx) == 4U);
+  assert(entry_of(&ctx, 5)->motion_enabled && entry_of(&ctx, 6)->motion_enabled);
+  assert(!entry_of(&ctx, 3)->motion_enabled && !entry_of(&ctx, 1)->motion_enabled);
+  assert(count_tx_class(&ctx, MOTOR_PROTOCOL_TX_CLASS_P0) == 2U);
+
+  for (uint32_t t = 620U; t <= 1080U; t += 20U) {
+    feed_and_snap(t, seq++);
+    (void)flush_tx(&ctx, dump, MOTOR_CONTROL_MAX_TX_PENDING);
+    assert(count_motion_enabled(&ctx) == 4U);
+  }
+
+  // t=1100ms（600 + 500）：放行 bus 2（id 3, 4）。
+  motor_control_hold_step(&ctx, 1100U);
+  assert(count_motion_enabled(&ctx) == 6U);
+  assert(entry_of(&ctx, 3)->motion_enabled && entry_of(&ctx, 4)->motion_enabled);
+  assert(!entry_of(&ctx, 1)->motion_enabled);
+  assert(count_tx_class(&ctx, MOTOR_PROTOCOL_TX_CLASS_P0) == 2U);
+
+  for (uint32_t t = 1120U; t <= 1580U; t += 20U) {
+    feed_and_snap(t, seq++);
+    (void)flush_tx(&ctx, dump, MOTOR_CONTROL_MAX_TX_PENDING);
+    assert(count_motion_enabled(&ctx) == 6U);
+  }
+
+  // t=1600ms（1100 + 500）：放行 bus 3（id 1, 2），全部 8 台完成。
+  motor_control_hold_step(&ctx, 1600U);
+  assert(count_motion_enabled(&ctx) == 8U);
+  assert(count_tx_class(&ctx, MOTOR_PROTOCOL_TX_CLASS_P0) == 2U);
+
+  // uint32_t 回绕边界验证：t0 = UINT32_MAX - 100U。
+  motor_control_context_t wrap;
+  motor_control_init(&wrap, g_adapters, 2);
+  const uint32_t t0 = UINT32_MAX - 100U;
+  for (uint16_t id = 1U; id <= 4U; ++id) {
+    const uint8_t bus = (uint8_t)((id - 1U) / 2U);
+    motor_protocol_raw_frame_t f = vaxor_reply_bus(bus, id, t0 - 5U);
+    motor_control_on_raw_frame(&wrap, &f);
+    motor_control_service(&wrap, t0 - 4U);
+    motor_protocol_raw_frame_t f2 = vaxor_reply_bus(bus, id, t0 - 4U);
+    motor_control_on_raw_frame(&wrap, &f2);
+  }
+  motor_control_set_agent_connected(&wrap, true, t0 - 4U);
+  assert(motor_control_set_authorization(&wrap, true, t0 - 4U));
+  for (uint16_t id = 1U; id <= 4U; ++id) {
+    enable_test_motor(&wrap, id, t0 - 2U);
+  }
+  (void)flush_tx(&wrap, dump, MOTOR_CONTROL_MAX_TX_PENDING);
+  auto feed_and_snap_wrap = [&](uint32_t t, uint32_t s_seq) {
+    for (uint16_t id = 1U; id <= 4U; ++id) {
+      const uint8_t bus = (uint8_t)((id - 1U) / 2U);
+      motor_protocol_raw_frame_t fb = vaxor_reply_bus(bus, id, t);
+      motor_control_on_raw_frame(&wrap, &fb);
+    }
+    motor_control_command_snapshot_t s = make_snapshot(s_seq, t);
+    for (uint16_t id = 1U; id <= 4U; ++id) {
+      snapshot_add(&s, id, 0.1f, 0.0f, 0.0f);
+    }
+    assert(motor_control_apply_command_snapshot(&wrap, &s, t));
+  };
+  uint32_t wseq = 1U;
+  feed_and_snap_wrap(t0, wseq++);
+  assert(count_motion_enabled(&wrap) == 2U);
+  for (uint32_t dt = 20U; dt <= 480U; dt += 20U) {
+    feed_and_snap_wrap(t0 + dt, wseq++);
+    (void)flush_tx(&wrap, dump, MOTOR_CONTROL_MAX_TX_PENDING);
+    assert(count_motion_enabled(&wrap) == 2U);
+  }
+  motor_control_hold_step(&wrap, t0 + 499U);
+  assert(count_motion_enabled(&wrap) == 2U);
+  motor_control_hold_step(&wrap, t0 + 500U);
+  assert(count_motion_enabled(&wrap) == 4U);
+}
+
 int main() {
   bind_real_adapters();
   test_cerb_spring_torque_uses_wire_clamped_kp_and_torque_limit();
@@ -5776,6 +6068,8 @@ int main() {
   test_diagnostics_counters_are_exposed();
   test_status_exposes_device_safety_facts();
   run_all_tests();
+  test_execute_config_five_kinds_and_node_id_routing();
+  test_enable_stagger_by_can_bus();
   printf("test_motor_control: all passed\n");
   return 0;
 }

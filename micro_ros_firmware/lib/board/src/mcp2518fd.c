@@ -5,6 +5,7 @@
 
 enum {
   CON = 0x000, NBTCFG = 0x004, DBTCFG = 0x008, TDC = 0x00c, INT_ENABLE = 0x01e,
+  TREC = 0x034,
   TX_CTRL = 0x05c, TX_STA = 0x060, RX_CTRL = 0x068, RX_STA = 0x06c,
   FILTER_CTRL = 0x1d0, FILTER_OBJ = 0x1f0, FILTER_MASK = 0x1f4,
   RAM = 0x400, RAM_SIZE = 2048, OSC = 0xe00, DEVID = 0xe14,
@@ -23,16 +24,18 @@ static volatile struct can4_diagnostics {
   uint32_t rx_overflows, rx_frames, tx_submitted, last_rx_id;
   uint32_t crc_expected, crc_received;
   uint32_t reinit_attempts, reinit_successes, power_cycles, tx_stalls, mode_faults;
-  uint32_t ext_power_mv;
+  uint32_t ext_power_mv, trec, bdiag0, bdiag1;
 } g_can4_diag __attribute__((section(".dtcm_noinit")));
 
 enum {
   REINIT_BACKOFF_MS = 1000U,
+  REINIT_MAX_BACKOFF_MS = 16000U,
   POWER_CYCLE_FAIL_THRESHOLD = 2U,
   POWER_OFF_MS = 60U,
   POWER_ON_MS = 30U,
   HEALTH_CHECK_MS = 500U,
   EXT_POWER_POLL_MS = 200U,
+  EXT_POWER_OFF_CONFIRM = 2U,
   TX_STALL_MS = 500U,
   TX_STALL_MIN_REJECTS = 8U,
   RESET_SETTLE_MS = 4U
@@ -42,7 +45,6 @@ enum reinit_state {
   R_IDLE = 0,
   R_POWER_OFF,
   R_POWER_ON,
-  R_REQ_CONFIG,
   R_WAIT_CONFIG,
   R_WAIT_RESET,
   R_WAIT_LOOPBACK_MODE,
@@ -57,6 +59,9 @@ static bool g_backoff_armed;
 static bool g_tx_stall_active;
 static bool g_ext_power_on;
 static bool g_ext_power_sampled;
+static bool g_spi_ready;
+static uint8_t g_ext_power_low_streak;
+static uint8_t g_power_cycle_streak;
 static uint32_t g_fail_streak;
 static uint32_t g_tx_full_streak;
 static uint32_t g_tx_stall_since_ms;
@@ -104,7 +109,7 @@ static bool read_bytes(unsigned addr, uint8_t *out, unsigned n) {
   for (unsigned attempt = 0; attempt < 2; ++attempt) {
     if (!can4_spi_transfer(tx, rx, n + 5, message_ram)) {
       ++g_can4_diag.spi_errors;
-      break;
+      continue;
     }
     memcpy(rx, tx, 3);
     uint16_t expected = crc16(rx, n + 3);
@@ -257,6 +262,9 @@ static void reset_runtime_recovery(void) {
   g_tx_stall_active = false;
   g_ext_power_on = false;
   g_ext_power_sampled = false;
+  g_spi_ready = false;
+  g_ext_power_low_streak = 0U;
+  g_power_cycle_streak = 0U;
   g_fail_streak = 0U;
   g_tx_full_streak = 0U;
   g_tx_stall_since_ms = 0U;
@@ -274,11 +282,23 @@ static bool update_ext_power(uint32_t now_ms, bool force) {
   }
   g_ext_power_sampled = true;
   g_ext_power_last_ms = now_ms;
-  const uint32_t mv = can4_ext_power_mv();
+  uint32_t mv = 0U;
+  if (!can4_ext_power_mv(&mv)) {
+    return g_ext_power_on;
+  }
   g_can4_diag.ext_power_mv = mv;
   if (g_ext_power_on) {
     if (mv < CAN4_EXT_POWER_OFF_MV) {
+      if (g_ext_power_low_streak < EXT_POWER_OFF_CONFIRM) {
+        ++g_ext_power_low_streak;
+      }
+      if (!force && g_ext_power_low_streak < EXT_POWER_OFF_CONFIRM) {
+        return true;
+      }
       g_ext_power_on = false;
+      g_spi_ready = false;
+      g_ext_power_low_streak = 0U;
+      g_power_cycle_streak = 0U;
       can4_spi_power_set(false);
       g_can4_diag.stage = NO_EXT_POWER;
       g_reinit_state = R_IDLE;
@@ -288,10 +308,14 @@ static bool update_ext_power(uint32_t now_ms, bool force) {
       g_tx_stall_active = false;
       return false;
     }
+    g_ext_power_low_streak = 0U;
     return true;
   }
   if (mv >= CAN4_EXT_POWER_ON_MV) {
     g_ext_power_on = true;
+    g_spi_ready = false;
+    g_ext_power_low_streak = 0U;
+    g_power_cycle_streak = 0U;
     can4_spi_power_set(true);
     g_can4_diag.stage = INIT_SPI;
     g_fail_streak = 0U;
@@ -341,21 +365,34 @@ static void fail_reinit_attempt(uint32_t now_ms) {
 
 static void step_reinit(uint32_t now_ms) {
   switch (g_reinit_state) {
-  case R_IDLE:
+  case R_IDLE: {
     if (!g_backoff_armed) {
       g_last_attempt_ms = now_ms;
       g_backoff_armed = true;
       return;
     }
-    if ((uint32_t)(now_ms - g_last_attempt_ms) < REINIT_BACKOFF_MS) return;
+    uint32_t shift = g_power_cycle_streak > 4U ? 4U : g_power_cycle_streak;
+    uint32_t backoff_ms = REINIT_BACKOFF_MS << shift;
+    if (backoff_ms > REINIT_MAX_BACKOFF_MS) backoff_ms = REINIT_MAX_BACKOFF_MS;
+    if ((uint32_t)(now_ms - g_last_attempt_ms) < backoff_ms) return;
     g_last_attempt_ms = now_ms;
     ++g_can4_diag.reinit_attempts;
     if (g_fail_streak >= POWER_CYCLE_FAIL_THRESHOLD) {
       can4_spi_power_set(false);
+      g_spi_ready = false;
       ++g_can4_diag.power_cycles;
+      if (g_power_cycle_streak < 4U) ++g_power_cycle_streak;
       g_step_start_ms = now_ms;
       g_reinit_state = R_POWER_OFF;
       return;
+    }
+    if (!g_spi_ready) {
+      g_can4_diag.stage = INIT_SPI;
+      if (!can4_spi_init()) {
+        fail_reinit_attempt(now_ms);
+        return;
+      }
+      g_spi_ready = true;
     }
     g_can4_diag.stage = INIT_RESET;
     if (!write_byte(CON + 3, CONFIG | 8U)) {
@@ -365,11 +402,13 @@ static void step_reinit(uint32_t now_ms) {
     g_poll_count = 0U;
     g_reinit_state = R_WAIT_CONFIG;
     return;
+  }
 
   case R_POWER_OFF:
     if ((uint32_t)(now_ms - g_step_start_ms) < POWER_OFF_MS) return;
     if (!update_ext_power(now_ms, true)) return;
     can4_spi_power_set(true);
+    g_spi_ready = false;
     g_step_start_ms = now_ms;
     g_reinit_state = R_POWER_ON;
     return;
@@ -380,6 +419,7 @@ static void step_reinit(uint32_t now_ms) {
       fail_reinit_attempt(now_ms);
       return;
     }
+    g_spi_ready = true;
     g_fail_streak = 0U;
     g_can4_diag.stage = INIT_RESET;
     if (!write_byte(CON + 3, CONFIG | 8U)) {
@@ -501,6 +541,7 @@ static void step_reinit(uint32_t now_ms) {
       g_can4_diag.stage = ONLINE;
       ++g_can4_diag.reinit_successes;
       g_fail_streak = 0U;
+      g_power_cycle_streak = 0U;
       g_tx_full_streak = 0U;
       g_tx_stall_active = false;
       g_last_health_ms = now_ms;
@@ -511,11 +552,19 @@ static void step_reinit(uint32_t now_ms) {
     return;
   }
 
-  case R_REQ_CONFIG:
   default:
     fail_reinit_attempt(now_ms);
     return;
   }
+}
+
+static bool sample_bus_diag(void) {
+  uint8_t buf[12];
+  if (!read_bytes(TREC, buf, sizeof(buf))) return false;
+  g_can4_diag.trec = get_le32(buf);
+  g_can4_diag.bdiag0 = get_le32(buf + 4);
+  g_can4_diag.bdiag1 = get_le32(buf + 8);
+  return true;
 }
 
 static void check_online_health(uint32_t now_ms) {
@@ -524,13 +573,18 @@ static void check_online_health(uint32_t now_ms) {
       g_tx_stall_active = true;
       g_tx_stall_since_ms = now_ms;
     } else if ((uint32_t)(now_ms - g_tx_stall_since_ms) >= TX_STALL_MS) {
-      ++g_can4_diag.tx_stalls;
+      uint8_t tx_sta = 0U;
+      if (!read_bytes(TX_STA, &tx_sta, 1)) return;
       g_tx_full_streak = 0U;
       g_tx_stall_active = false;
-      g_fail_streak = 0U;
-      g_backoff_armed = false;
-      (void)io_fault(TX_STA);
-      return;
+      if ((tx_sta & FIFO_AVAILABLE) == 0U) {
+        (void)sample_bus_diag();
+        ++g_can4_diag.tx_stalls;
+        g_fail_streak = 0U;
+        g_backoff_armed = false;
+        (void)io_fault(TX_STA);
+        return;
+      }
     }
   }
   if ((uint32_t)(now_ms - g_last_health_ms) >= HEALTH_CHECK_MS) {
@@ -542,16 +596,19 @@ static void check_online_health(uint32_t now_ms) {
       g_fail_streak = 0U;
       g_backoff_armed = false;
       (void)io_fault(CON + 2);
+      return;
     }
+    if (!sample_bus_diag()) return;
   }
 }
 
 bool mcp2518fd_init(void) {
   g_can4_diag = (struct can4_diagnostics){.stage = INIT_SPI};
   reset_runtime_recovery();
-  const uint32_t mv = can4_ext_power_mv();
-  g_can4_diag.ext_power_mv = mv;
-  if (mv < CAN4_EXT_POWER_ON_MV) {
+  uint32_t mv = 0U;
+  const bool sampled = can4_ext_power_mv(&mv);
+  g_can4_diag.ext_power_mv = sampled ? mv : 0U;
+  if (!sampled || mv < CAN4_EXT_POWER_ON_MV) {
     g_can4_diag.stage = NO_EXT_POWER;
     can4_spi_power_set(false);
     return false;
@@ -560,6 +617,7 @@ bool mcp2518fd_init(void) {
   can4_spi_power_set(true);
   can4_init_delay_ms(POWER_ON_MS);
   if (!can4_spi_init()) return false;
+  g_spi_ready = true;
   g_can4_diag.stage = INIT_RESET;
   if (!reset_controller()) return false;
   g_can4_diag.stage = INIT_TIMING;

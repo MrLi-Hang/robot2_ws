@@ -30,7 +30,9 @@ static constexpr size_t kDiagnosticBusCount =
     can_bridge_msgs__msg__MotorDiagnostics__ring_drop__MAX_SIZE;
 static constexpr uint32_t kLeaseTimeoutMs = 250U;   // <= CONTROL_LEASE_MAX_MS (300ms)
 static constexpr uint32_t kCommandTimeoutMs = AGENT_COMMAND_SOFT_STOP_MS;
-static constexpr uint32_t kStatusMinIntervalMs = 20U;
+static constexpr uint32_t kStatusMinIntervalMs = 50U;
+static constexpr size_t kEventsPerPoll = 2U;
+static constexpr uint32_t kEventsTimeBudgetMs = 6U;
 
 static uint64_t g_session_id = 0U, g_last_session_id = 0U;
 static uint32_t g_publish_fail = 0U;
@@ -223,32 +225,48 @@ static void publish_motion(uint32_t now) {
   serial_transport_send_end();
 }
 
+void motor_bridge_publish_event(const motor_control_event_t *event) {
+  if (event == nullptr || g_session_id == 0U || !ros_bridge_is_active()) return;
+  if (event->type == MOTOR_CONTROL_EVENT_CONFIG_RESULT) {
+    param_bridge_on_config_result(event);
+  }
+  uint64_t epoch_ns = 0U;
+  (void)time_sample_epoch(event->tick_ms, &epoch_ns);
+  fill_epoch_stamp(&g_event_msg.header.stamp, epoch_ns);
+  bind_frame_id(g_event_msg.header);
+  g_event_msg.tick_ms = event->tick_ms;
+  g_event_msg.session_id = g_session_id;
+  g_event_msg.event_type = event->type;
+  g_event_msg.motor_id = event->motor_id;
+  g_event_msg.bus_index = event->bus_index;
+  g_event_msg.reason = event->reason;
+  g_event_msg.request_id = event->request_id;
+  g_event_msg.event_seq = event->seq;
+  serial_transport_send_begin();
+  note_publish(rcl_publish(&g_event_pub, &g_event_msg, nullptr));
+  serial_transport_send_end();
+}
+
+void motor_bridge_publish_motion_if_due(void) {
+  if (g_session_id == 0U || !ros_bridge_is_active()) return;
+  publish_motion(millis());
+}
+
 static void publish_events(void) {
-  motor_control_event_t events[16];
-  for (size_t batch = 0U; batch < 2U; ++batch) {
-    const size_t count = motor_rt_drain_events(events, 16U);
-    for (size_t i = 0U; i < count; ++i) {
-      const auto &e = events[i];
-      if (e.type == MOTOR_CONTROL_EVENT_CONFIG_RESULT) {
-        param_bridge_on_config_result(&e);
-      }
-      uint64_t epoch_ns = 0U;
-      (void)time_sample_epoch(e.tick_ms, &epoch_ns);
-      fill_epoch_stamp(&g_event_msg.header.stamp, epoch_ns);
-      bind_frame_id(g_event_msg.header);
-      g_event_msg.tick_ms = e.tick_ms;
-      g_event_msg.session_id = g_session_id;
-      g_event_msg.event_type = e.type;
-      g_event_msg.motor_id = e.motor_id;
-      g_event_msg.bus_index = e.bus_index;
-      g_event_msg.reason = e.reason;
-      g_event_msg.request_id = e.request_id;
-      g_event_msg.event_seq = e.seq;
-      serial_transport_send_begin();
-      note_publish(rcl_publish(&g_event_pub, &g_event_msg, nullptr));
-      serial_transport_send_end();
+  const uint32_t start_ms = millis();
+  for (size_t i = 0U; i < kEventsPerPoll; ++i) {
+    if (i > 0U && (uint32_t)(millis() - start_ms) >= kEventsTimeBudgetMs) {
+      break;
     }
-    if (count < 16U) break;
+    motor_control_event_t event = {};
+    if (motor_rt_drain_events(&event, 1U) == 0U) {
+      break;
+    }
+    const uint32_t fail_before = g_publish_fail;
+    motor_bridge_publish_event(&event);
+    if (g_publish_fail != fail_before) {
+      break;
+    }
   }
 }
 
@@ -429,14 +447,13 @@ bool motor_bridge_create(rcl_node_t *node, rclc_executor_t *executor) {
   }
   g_motion_up = true;
 
-  pub_opts.qos = qos_reliable(1);
+  pub_opts.qos = qos_stream();
   if (rcl_publisher_init(&g_state_pub, node,
       ROSIDL_GET_MSG_TYPE_SUPPORT(can_bridge_msgs, msg, MotorSystemState),
       "/motor/state", &pub_opts) != RCL_RET_OK) {
     motor_bridge_destroy(node, executor); return false;
   }
   g_state_up = true;
-  (void)rmw_uros_set_publisher_session_timeout(rcl_publisher_get_rmw_handle(&g_state_pub), 15);
 
   pub_opts.qos = qos_reliable(8);
   if (rcl_publisher_init(&g_event_pub, node,
@@ -489,9 +506,10 @@ void motor_bridge_destroy(rcl_node_t *node, rclc_executor_t *executor) {
 void motor_bridge_poll(void) {
   if (g_session_id == 0U || !ros_bridge_is_active()) return;
   const uint32_t now = millis();
+  publish_motion(now);
   publish_events();
   param_bridge_poll();
-  publish_motion(now);
+  publish_motion(millis());
   fill_state();
   const uint32_t fingerprint = status_fingerprint();
   if (!g_have_sent_status || fingerprint != g_sent_status_fingerprint) g_status_dirty = true;

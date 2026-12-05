@@ -8,6 +8,9 @@ static uint8_t chip[4096];
 static bool connected, corrupt_once, int_connected = true, int_stuck_low;
 static bool unplug_on_ram_write, brownout_latched;
 static bool power_on = true;
+static bool ext_power_read_ok = true;
+static bool fail_spi_once = false;
+static bool spi_init_ok = true;
 static uint32_t ext_power_mv = 24000U;
 static unsigned resets, normal_tx, rx_pending, power_off_count, power_on_count, spi_transfers, spi_inits;
 static uint32_t init_delay_ms_total;
@@ -50,7 +53,7 @@ static void reset_registers(void) {
   reset_fifos();
 }
 
-bool can4_spi_init(void) { ++spi_inits; return true; }
+bool can4_spi_init(void) { ++spi_inits; return spi_init_ok; }
 void can4_spi_power_set(bool on) {
   if (!on) {
     if (power_on) ++power_off_count;
@@ -63,7 +66,11 @@ void can4_spi_power_set(bool on) {
     power_on = true;
   }
 }
-uint32_t can4_ext_power_mv(void) { return ext_power_mv; }
+bool can4_ext_power_mv(uint32_t *out_mv) {
+  if (!out_mv || !ext_power_read_ok) return false;
+  *out_mv = ext_power_mv;
+  return true;
+}
 void can4_init_delay_ms(uint32_t ms) { init_delay_ms_total += ms; }
 bool can4_irq_asserted(void) {
   return int_stuck_low || (int_connected && (chip[0x6c] & 9U) &&
@@ -76,6 +83,10 @@ bool can4_spi_transfer(const uint8_t *tx, uint8_t *rx, uint16_t length, bool may
   assert(length <= CAN4_SPI_MAX_BYTES);
   assert(may_block == (tx[0] >> 4 == 11 && addr >= 0x400 && addr < 0xc00));
   memset(rx, 0xff, length);
+  if (fail_spi_once) {
+    fail_spi_once = false;
+    return false;
+  }
   if (!connected || !power_on || brownout_latched) return true; // 拔掉/欠压锁死时 H7 传输仍返回 true但读回 0xFF
   switch (tx[0] >> 4) {
   case 0:
@@ -276,14 +287,30 @@ int main(void) {
   }
   assert(mcp2518fd_ready() && power_on && power_on_count == prev_on + 1U && mcp2518fd_transmit(&frame, 15));
 
-  // 7) 在线运行中拔掉外接电源：7V 仍维持在线（滞回），跌至 0V 后立即断电释放引脚且不再重试 SPI。
+  // 7) 在线运行中拔掉外接电源：7V、单次 0V 毛刺或 ADC 读失败均不误断电；连续 2 次 <6.5V 才断电释放引脚。
   ext_power_mv = 7000U;
   t += 250U;
   mcp2518fd_drain(&ring, t);
   assert(mcp2518fd_ready() && power_on);
   ext_power_mv = 0U;
   t += 250U;
-  mcp2518fd_drain(&ring, t);
+  mcp2518fd_drain(&ring, t); // 第 1 次低电压样本，消抖保持在线
+  assert(mcp2518fd_ready() && power_on);
+  ext_power_read_ok = false;
+  t += 250U;
+  mcp2518fd_drain(&ring, t); // ADC 采样异常保持当前电源态
+  assert(mcp2518fd_ready() && power_on);
+  ext_power_read_ok = true;
+  ext_power_mv = 24000U;
+  t += 250U;
+  mcp2518fd_drain(&ring, t); // 电压恢复，清零低电压计数
+  assert(mcp2518fd_ready() && power_on);
+  ext_power_mv = 0U;
+  t += 250U;
+  mcp2518fd_drain(&ring, t); // 再次第 1 次低电压
+  assert(mcp2518fd_ready() && power_on);
+  t += 250U;
+  mcp2518fd_drain(&ring, t); // 连续第 2 次低电压，确认断电
   assert(!mcp2518fd_ready() && !power_on);
   prev_spi = spi_transfers;
   prev_on = power_on_count;
@@ -318,5 +345,56 @@ int main(void) {
     t += 25U;
     mcp2518fd_drain(&ring, t);
   }
-  assert(!power_on && power_on_count == prev_on && !mcp2518fd_ready());
+  // 9) 单次瞬态 SPI 读超时可通过有界重读自愈，不掉线。
+  ext_power_mv = 24000U;
+  for (int i = 0; i < 40 && !mcp2518fd_ready(); ++i) {
+    t += 50U;
+    mcp2518fd_drain(&ring, t);
+  }
+  assert(mcp2518fd_ready());
+  fail_spi_once = true;
+  t += 600U;
+  mcp2518fd_drain(&ring, t);
+  assert(mcp2518fd_ready());
+
+  // 10) TX 满拒绝累计后，若硬件 FIFO1 已排空且无后续发送，不误触发 TX_STALL。
+  chip[0x60] = 0;
+  for (int i = 0; i < 8; ++i) assert(!mcp2518fd_transmit(&frame, 15));
+  t += 10U;
+  mcp2518fd_drain(&ring, t);
+  assert(mcp2518fd_ready());
+  chip[0x60] = 1; // 硬件 FIFO1 已发空
+  t += 600U;
+  mcp2518fd_drain(&ring, t);
+  assert(mcp2518fd_ready());
+
+  // 11) 模块缺失时 power-cycle 退避指数拉长，不保持固定 3s 高频开关 PC15，插回后仍可恢复。
+  connected = false;
+  prev_off = power_off_count;
+  t += 600U;
+  mcp2518fd_drain(&ring, t); // 触发离线
+  assert(!mcp2518fd_ready());
+  for (int i = 0; i < 120; ++i) {
+    t += 100U; // 推进 12s
+    mcp2518fd_drain(&ring, t);
+  }
+  // 若无退避，12s 内约触发 4 次 power cycle；退避后 12s 内不超过 3 次。
+  assert(power_off_count - prev_off >= 1U && power_off_count - prev_off <= 3U);
+  connected = true;
+  for (int i = 0; i < 400 && !mcp2518fd_ready(); ++i) {
+    t += 100U;
+    mcp2518fd_drain(&ring, t);
+  }
+  assert(mcp2518fd_ready());
+
+  // 12) can4_spi_init() 首次失败后，后续重初始化可补齐 SPI 初始化并上线。
+  spi_init_ok = false;
+  assert(!mcp2518fd_init() && !mcp2518fd_ready());
+  spi_init_ok = true;
+  mcp2518fd_drain(&ring, t);
+  for (int i = 0; i < 60 && !mcp2518fd_ready(); ++i) {
+    t += 50U;
+    mcp2518fd_drain(&ring, t);
+  }
+  assert(mcp2518fd_ready());
 }

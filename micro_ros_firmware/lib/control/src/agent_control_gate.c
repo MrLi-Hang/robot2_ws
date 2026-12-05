@@ -58,6 +58,7 @@ static void discard_policy(control_mailbox_t *mailbox,
 bool agent_gate_submit_command(agent_control_gate_t *gate,
     control_mailbox_t *mailbox, const control_command_snapshot_t *snapshot,
     uint32_t now_ms) {
+  if (gate == NULL || mailbox == NULL) return false;
   if (snapshot == NULL || (snapshot->target_count &&
       !control_lease_allows(&gate->authority, snapshot->lease_id, now_ms)) || !gate->link.connected || !gate->link.clock_valid ||
       gate->link.stop_pending || !agent_deadline_valid(now_ms, snapshot->valid_until_tick_ms) ||
@@ -86,7 +87,11 @@ bool agent_gate_submit_command(agent_control_gate_t *gate,
 bool agent_gate_submit_policy(agent_control_gate_t *gate,
     control_mailbox_t *mailbox, const control_policy_snapshot_t *snapshot,
     uint32_t now_ms) {
-  if (snapshot == NULL) return false;
+  if (gate == NULL || mailbox == NULL || snapshot == NULL) return false;
+  if (snapshot->target_count > CONTROL_POLICY_MAILBOX_MAX_TARGETS) {
+    ++mailbox->policy_rejected_count;
+    return false;
+  }
   bool enabling = false;
   for (uint8_t i = 0; i < snapshot->target_count; ++i) enabling |= snapshot->targets[i].enabled;
   if (enabling && !control_lease_allows(&gate->authority, snapshot->lease_id, now_ms)) {
@@ -101,9 +106,7 @@ bool agent_gate_submit_policy(agent_control_gate_t *gate,
     return false;
   }
   if (!control_policy_mailbox_publish(&mailbox->policy, snapshot)) return false;
-  bool enables = false;
-  for (uint8_t i = 0; i < snapshot->target_count; ++i) enables |= snapshot->targets[i].enabled;
-  if (!enables) candidate.authorized = gate->link.authorized;
+  if (!enabling) candidate.authorized = gate->link.authorized;
   // 只在成功入邮箱后推进最高受理代数；包括还没执行的策略。
   gate->link = candidate;
   return true;

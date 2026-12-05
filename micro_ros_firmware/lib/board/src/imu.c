@@ -50,8 +50,7 @@ bool imu_update(void) {
   }
 
   BMI088_transport_error_clear();
-  BMI088_read(g_gyro, g_accel, &g_temp);
-  if (BMI088_transport_error_latched()) {
+  if (!BMI088_read(g_gyro, g_accel, &g_temp) || BMI088_transport_error_latched()) {
     return false;
   }
 
@@ -63,7 +62,10 @@ bool imu_update(void) {
   // 四元数 → 欧拉角（yaw/pitch/roll，rad）
   g_angle[0] = atan2f(2.0f * (g_quat[0] * g_quat[3] + g_quat[1] * g_quat[2]),
       2.0f * (g_quat[0] * g_quat[0] + g_quat[1] * g_quat[1]) - 1.0f);
-  g_angle[1] = asinf(-2.0f * (g_quat[1] * g_quat[3] - g_quat[0] * g_quat[2]));
+  float sinp = -2.0f * (g_quat[1] * g_quat[3] - g_quat[0] * g_quat[2]);
+  if (sinp > 1.0f) sinp = 1.0f;
+  else if (sinp < -1.0f) sinp = -1.0f;
+  g_angle[1] = asinf(sinp);
   g_angle[2] = atan2f(2.0f * (g_quat[0] * g_quat[1] + g_quat[2] * g_quat[3]),
       2.0f * (g_quat[0] * g_quat[0] + g_quat[3] * g_quat[3]) - 1.0f);
   return true;
