@@ -1,6 +1,6 @@
 // 关节入口只校验身份与新鲜度；传动数值换算全部在主机共享库执行。
 import { describeMotorState } from './motor_state';
-import { jointTargetLimitError, jointLimitSyncError } from './joint_limits';
+import { clampJointTarget, jointLimitSyncError } from './joint_limits';
 
 export interface LatestTargetSenderOptions<T> {
   send: (value: number) => void;
@@ -150,11 +150,11 @@ export function buildJointTarget(state: any, model: string, joint: any, target: 
   const error = jointControlError(state, model, joint.name, now);
   if (error) throw new Error(error);
   if (!Number.isFinite(target)) throw new Error('目标必须为有限值');
-  const limitError = jointTargetLimitError(state, model, joint.name, target);
-  if (limitError) throw new Error(limitError);
+  const clamped = clampJointTarget(state, model, joint.name, target);
+  if (clamped.error) throw new Error(clamped.error);
   return {
     header: { stamp: { sec: Math.floor(now / 1000), nanosec: (now % 1000) * 1e6 }, frame_id: '' },
-    name: [joint.name], position: [target], velocity: [], effort: [],
+    name: [joint.name], position: [clamped.value], velocity: [], effort: [],
   };
 }
 

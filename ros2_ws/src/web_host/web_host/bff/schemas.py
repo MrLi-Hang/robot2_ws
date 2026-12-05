@@ -86,7 +86,8 @@ class TrajectoryPoint(BaseModel):
     velocities: list[float] = Field(default_factory=list)
     accelerations: list[float] = Field(default_factory=list)
     effort: list[float] = Field(default_factory=list)
-    time_from_start_ms: int = Field(ge=0)
+    time_from_start_ms: int = Field(default=0, ge=0)
+    time_from_start_ns: int | None = Field(default=None, ge=0)
 
 
 class TrajectoryRequest(BaseModel):

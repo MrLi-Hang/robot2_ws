@@ -53,11 +53,29 @@ onBeforeUnmount(() => {
             <label class="check" title="动作正常播完后平滑回到全零初始位并保持（手动停止或异常时不会自动回零）">
               <input id="actReturnZero" type="checkbox" checked /> 播完回零
             </label>
+            <label class="check" title="调整动作播放倍速（不会突破主机关节速度限位；起点引导在降速时同步放慢，加速时不缩短）">
+              速度
+              <select id="actSpeed" aria-label="播放速度">
+                <option value="0.25">0.25x</option>
+                <option value="0.5">0.5x</option>
+                <option value="0.75">0.75x</option>
+                <option value="1" selected>1.0x</option>
+                <option value="1.25">1.25x</option>
+                <option value="1.5">1.5x</option>
+                <option value="2">2.0x</option>
+              </select>
+            </label>
             <span class="spacer" />
             <input id="actFile" type="file" accept=".json,application/json" />
             <button id="btnActImport" class="secondary">导入到动作库</button>
             <button id="btnActZero" class="secondary" title="按安全速度平滑回到初始零位并保持">回初始位</button>
             <button id="btnActStop" class="danger" disabled>停止</button>
+          </div>
+          <div id="actRegionBar" class="act-region-group">
+            <span id="actRegionLabel" class="act-region-label">播放部位（0 / 0 轴）</span>
+            <div id="actRegionPresets" class="act-region-presets" />
+            <span class="act-region-divider" aria-hidden="true" />
+            <div id="actRegionChips" class="act-region-chips" />
           </div>
           <div id="actResult" class="result tiny" role="status" aria-live="polite" />
           <div id="actList" class="act-list" />

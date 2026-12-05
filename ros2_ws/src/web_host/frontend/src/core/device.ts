@@ -1,8 +1,9 @@
 // 参数查询、失能态方向设置/驱动板保存、设零与故障清除。
-import { store, markDirty, DIRTY, paramReadState, motorHasDeviceParams } from './store';
+import { MODEL, store, markDirty, DIRTY, paramReadState, motorHasDeviceParams } from './store';
 import { SYS_CMD, MOTOR_ID_NONE, nsToHeader } from './format';
 import { executeConfig, fetchDeviceInfo, isConnected, getConnectionGeneration } from './ros';
 import { describeMotorState, policyControlError } from './motor_state';
+import { disabledMotorIds } from './control_policy';
 
 let paramReq = (Date.now() & 0x3fffffff) >>> 0;
 function nextParamReq(): number {
@@ -246,8 +247,15 @@ export function onlineMotorIds(): number[] {
     .sort((a, b) => a - b);
 }
 
-export function zeroEligibleMotorIds(): { eligible: number[]; skipped: number[] } {
-  return { eligible: onlineMotorIds(), skipped: [] };
+export function zeroEligibleMotorIds(): { eligible: number[]; skipped: number[]; disabled: number[] } {
+  const disabledSet = disabledMotorIds(store, MODEL);
+  const eligible: number[] = [];
+  const disabled: number[] = [];
+  for (const id of onlineMotorIds()) {
+    if (disabledSet.has(id)) disabled.push(id);
+    else eligible.push(id);
+  }
+  return { eligible, skipped: [], disabled };
 }
 
 export function allMotorsZeroError(ids = zeroEligibleMotorIds().eligible): string {
@@ -262,15 +270,18 @@ export function allMotorsZeroError(ids = zeroEligibleMotorIds().eligible): strin
 }
 
 export async function setAllMotorsZero(): Promise<boolean> {
-  const { eligible: ids, skipped } = zeroEligibleMotorIds();
+  const { eligible: ids, skipped, disabled } = zeroEligibleMotorIds();
   const error = allMotorsZeroError(ids);
   if (error) { setParamResult(false, error); return false; }
   const skipNote = skipped.length
     ? `\n将自动跳过 ${skipped.length} 台不支持设备设零的电机（${skipped.map(id => `m${id}`).join('、')}）。`
     : '';
+  const disabledNote = disabled.length
+    ? `\n将自动跳过 ${disabled.length} 台配置禁用的电机（${disabled.map(id => `m${id}`).join('、')}）。`
+    : '';
   const confirmAt = Date.now();
   if (!window.confirm(
-    `将全部 ${ids.length} 台支持设零的在线电机（${ids.map(id => `m${id}`).join('、')}）的当前位置设为设备零点？${skipNote}\n` +
+    `将全部 ${ids.length} 台支持设零的在线电机（${ids.map(id => `m${id}`).join('、')}）的当前位置设为设备零点？${skipNote}${disabledNote}\n` +
     '设备位置限位对应的机械位置会随零点改变，请确认当前姿态与机械行程。',
   )) return false;
   if (Date.now() - confirmAt >= 300) await settleAfterConfirm();
@@ -301,11 +312,12 @@ export async function setAllMotorsZero(): Promise<boolean> {
     markDirty(DIRTY.PARAMS);
   }
   const skippedSuffix = skipped.length ? `；已跳过 ${skipped.length} 台不支持设备设零的电机` : '';
+  const disabledSuffix = disabled.length ? `；已跳过 ${disabled.length} 台配置禁用电机` : '';
   if (!failed.length && succeeded.length === ids.length) {
-    setParamResult(true, `一键设零成功（已确认 ${succeeded.length}/${ids.length} 台），请核对实际位置与机械行程${skippedSuffix}`);
+    setParamResult(true, `一键设零成功（已确认 ${succeeded.length}/${ids.length} 台），请核对实际位置与机械行程${skippedSuffix}${disabledSuffix}`);
     return true;
   }
-  setParamResult(false, `一键设零完成：成功 ${succeeded.length}/${ids.length} 台，失败 ${failed.length} 台（${failed.join('；')}）${skippedSuffix}`);
+  setParamResult(false, `一键设零完成：成功 ${succeeded.length}/${ids.length} 台，失败 ${failed.length} 台（${failed.join('；')}）${skippedSuffix}${disabledSuffix}`);
   return false;
 }
 
@@ -339,10 +351,16 @@ export interface GlobalMitTarget extends MitScaleDefaults {
   family: 'r58' | 'r48';
 }
 
-export function globalMitTargetIds(): { eligible: GlobalMitTarget[]; skipped: number[] } {
+export function globalMitTargetIds(): { eligible: GlobalMitTarget[]; skipped: number[]; disabled: number[] } {
+  const disabledSet = disabledMotorIds(store, MODEL);
   const eligible: GlobalMitTarget[] = [];
   const skipped: number[] = [];
+  const disabled: number[] = [];
   for (const id of onlineMotorIds()) {
+    if (disabledSet.has(id)) {
+      disabled.push(id);
+      continue;
+    }
     const topo = store.motors.get(id)?.topo;
     const defaults = topo?.protocol === 1 && motorHasDeviceParams(id)
       ? defaultMitScaleForModel(topo.model_name)
@@ -353,7 +371,7 @@ export function globalMitTargetIds(): { eligible: GlobalMitTarget[]; skipped: nu
       skipped.push(id);
     }
   }
-  return { eligible, skipped };
+  return { eligible, skipped, disabled };
 }
 
 export function globalMitScaleError(ids = globalMitTargetIds().eligible.map(e => e.id)): string {
@@ -368,7 +386,7 @@ export function globalMitScaleError(ids = globalMitTargetIds().eligible.map(e =>
 }
 
 export async function applyDefaultMitScalesToAllMotors(): Promise<boolean> {
-  const { eligible, skipped } = globalMitTargetIds();
+  const { eligible, skipped, disabled } = globalMitTargetIds();
   const ids = eligible.map(e => e.id);
   const error = globalMitScaleError(ids);
   if (error) { setParamResult(false, error); return false; }
@@ -385,9 +403,12 @@ export async function applyDefaultMitScalesToAllMotors(): Promise<boolean> {
   const skipNote = skipped.length
     ? `\n将自动跳过 ${skipped.length} 台非 CERB 58/48 电机（${skipped.map(id => `m${id}`).join('、')}）。`
     : '';
+  const disabledNote = disabled.length
+    ? `\n将自动跳过 ${disabled.length} 台配置禁用的电机（${disabled.map(id => `m${id}`).join('、')}）。`
+    : '';
   const confirmAt = Date.now();
   if (!window.confirm(
-    `一键下发默认量程并写入驱动板 Flash？\n\n${lines.join('\n')}${skipNote}\n\n` +
+    `一键下发默认量程并写入驱动板 Flash？\n\n${lines.join('\n')}${skipNote}${disabledNote}\n\n` +
     '将写入驱动板 RAM、自动写入 Flash（SAVE_DEVICE）并回读核验。',
   )) return false;
   if (Date.now() - confirmAt >= 300) await settleAfterConfirm();
@@ -453,10 +474,11 @@ export async function applyDefaultMitScalesToAllMotors(): Promise<boolean> {
   }
   if (totalCompleted > 0) await loadParams();
   const skippedSuffix = skipped.length ? `；已跳过 ${skipped.length} 台非 CERB 58/48 电机` : '';
+  const disabledSuffix = disabled.length ? `；已跳过 ${disabled.length} 台配置禁用电机` : '';
   if (!ramErrors.length && !flashErrors.length) {
     setParamResult(
       true,
-      `已一键下发默认量程并写入 Flash（${eligible.length} 台 CERB 电机：58=${r58Ids.length} 台 [45/100/20]、48=${r48Ids.length} 台 [12/50/10]，已回读核验）${skippedSuffix}`,
+      `已一键下发默认量程并写入 Flash（${eligible.length} 台 CERB 电机：58=${r58Ids.length} 台 [45/100/20]、48=${r48Ids.length} 台 [12/50/10]，已回读核验）${skippedSuffix}${disabledSuffix}`,
     );
     return true;
   }
@@ -464,7 +486,7 @@ export async function applyDefaultMitScalesToAllMotors(): Promise<boolean> {
     setParamResult(false, `一键下发默认量程失败（已完成 ${totalCompleted}/${allTargets.length} 项，未写入 Flash：${ramErrors.join('；')}）`);
     return false;
   }
-  setParamResult(false, `默认量程已写入 RAM，但驱动板 Flash 保存部分失败（成功 ${flashSaved}/${eligible.length} 台：${flashErrors.join('；')}）${skippedSuffix}`);
+  setParamResult(false, `默认量程已写入 RAM，但驱动板 Flash 保存部分失败（成功 ${flashSaved}/${eligible.length} 台：${flashErrors.join('；')}）${skippedSuffix}${disabledSuffix}`);
   return false;
 }
 

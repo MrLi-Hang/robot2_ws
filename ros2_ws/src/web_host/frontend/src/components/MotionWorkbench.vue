@@ -6,13 +6,12 @@ import { createMotionPreview } from '../panels/motion_preview';
 
 type Mapping = { mode?: undefined; torso: string; source_to_robot: number[][];
   arms: Record<string, { source: string[]; robot: string[] }> };
-type ShoulderMapping = { mode: 'shoulders12'; source_to_robot: number[][]; source: string; joints: string[] };
 type GenericMapping = { mode: 'generic'; source_root: string; reference_frame: number;
   source_to_robot: number[][]; limit_policy: 'urdf' | 'preview';
   targets: { source: string; target: string; confidence?: string; reason?: string }[] };
 type Job = { id: string; state: 'mapping' | 'running' | 'done' | 'failed'; progress: number;
   bvh_name: string; urdf_name: string; robot_name: string; frames: number; frame_time: number;
-  joint_count: number; source_joints: string[]; robot_links: string[]; mapping: Mapping | ShoulderMapping | GenericMapping | null;
+  joint_count: number; source_joints: string[]; robot_links: string[]; mapping: Mapping | GenericMapping | null;
   constraint_source?: string; velocity_limit_rad_s?: number;
   up_axis?: 'y_up' | 'z_up'; position_mode?: string;
   warnings?: string[]; mapping_origin?: string; mapping_saved?: boolean;
@@ -422,8 +421,7 @@ onBeforeUnmount(() => {
           <span v-if="job.up_axis">BVH 格式 <strong>{{ job.up_axis === 'z_up' ? 'Z 向上' : 'Y 向上' }}{{ job.position_mode === 'local_translation' ? ' · 已识别骨段位置通道' : '' }}</strong></span>
           <span>机器人 <strong>{{ job.joint_count }} 个关节</strong></span>
           <span v-if="job.constraint_source === 'simulation'">预览范围 <strong>仿真几何与耦合限位 · {{ job.velocity_limit_rad_s?.toFixed(2) }} rad/s</strong></span>
-          <span v-if="job.mapping_origin">映射来源 <strong>{{ job.mapping_origin === 'saved' ? '复用已确认映射' : job.mapping_origin === 'builtin' ? '已支持的双臂或肩关节映射' : job.mapping_saved ? '已确认并记住' : job.state === 'mapping' ? '候选待确认' : '本次已确认' }}</strong></span>
-          <span v-if="job.mapping?.mode === 'shoulders12'">转换范围 <strong>右肩 → joint_link1、joint_link2；其余关节保持中立位，保留原帧与时间</strong></span>
+          <span v-if="job.mapping_origin">映射来源 <strong>{{ job.mapping_origin === 'saved' ? '复用已确认映射' : job.mapping_origin === 'builtin' ? '已支持的双臂映射' : job.mapping_saved ? '已确认并记住' : job.state === 'mapping' ? '候选待确认' : '本次已确认' }}</strong></span>
         </div>
       </div>
     </section>

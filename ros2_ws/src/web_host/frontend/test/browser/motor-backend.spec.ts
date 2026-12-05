@@ -7,7 +7,7 @@ test('多路电机后端提交双通道配置并按通道添加节点', async ({
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/api/**', route => route.fulfill({json:
     new URL(route.request().url()).pathname === '/api/runtime'
-      ? {control_mode:'bench',robot_model:'half_body_robot'} : {groups:[],models:['half_body_robot']}}));
+      ? {control_mode:'bench',robot_model:'full_body_robot'} : {groups:[],models:['full_body_robot']}}));
   await page.routeWebSocket('ws://127.0.0.1:9090', socket => {
     socket.onMessage(raw => {
       const msg = JSON.parse(String(raw));
@@ -15,11 +15,11 @@ test('多路电机后端提交双通道配置并按通道添加节点', async ({
       requests.push({service:msg.service,args:msg.args});
       const values: any = {ok:true,error:'',status_json:'{}',text:''};
       if (['/bench/options','/bench/get_options'].includes(msg.service)) Object.assign(values, {
-        can_interfaces_json:'[]',serial_ports_json:'[]',simulation_models:['half_body_robot'],
-        mujoco_models:['half_body_robot'],usbcanfd_devices_json:JSON.stringify([
+        can_interfaces_json:'[]',serial_ports_json:'[]',simulation_models:['full_body_robot'],
+        mujoco_models:['full_body_robot'],usbcanfd_devices_json:JSON.stringify([
           {index:0,label:'创芯双通道',accessible:true}])});
       if (msg.service === '/bench/start_motor_backend') values.status_json = JSON.stringify({
-        motor_backend:{state:'running',config:{transport:'multi',model:'half_body_robot',
+        motor_backend:{state:'running',config:{transport:'multi',model:'full_body_robot',
           channels:JSON.parse(msg.args.sim_channels_json)}}});
       if (msg.service === '/bench/motor_backend_command') {
         if (JSON.parse(msg.args.request_json).cmd === 'add') failedSecondChannel = true;
@@ -32,7 +32,7 @@ test('多路电机后端提交双通道配置并按通道添加节点', async ({
     });
   });
   await page.goto('/workbench/#/sim');
-  await expect(page.locator('#simModel')).toHaveValue('half_body_robot');
+  await expect(page.locator('#simModel')).toHaveValue('full_body_robot');
   await page.locator('#motorBackendTransport').selectOption('multi');
   await expect(page.locator('#simTransport')).toHaveValue('multi');
   const rows = page.locator('[data-sim-route]');

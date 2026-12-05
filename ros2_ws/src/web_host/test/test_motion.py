@@ -21,9 +21,17 @@ def payload():
         hierarchy += '} } }\n'
     hierarchy += '}\nMOTION\nFrames: 3\nFrame Time: 0.02\n'
     rows = (' '.join(['0', '100'] + ['0'] * 22) + '\n') * 3
-    urdf = Path(__file__).resolve().parents[2] / 'robot_description/models/half_body_robot/urdf/half_body_robot.urdf'
-    return {'bvh_text': hierarchy + rows, 'urdf_text': urdf.read_text(),
-            'bvh_name': '测试.bvh', 'urdf_name': 'half_body_robot.urdf'}
+    urdf_text = (
+        '<robot name="demo_arm">'
+        '<link name="base_link"/><link name="Joint_link1"/><link name="Joint_link2"/>'
+        '<joint name="joint_link1" type="revolute"><parent link="base_link"/><child link="Joint_link1"/>'
+        '<origin xyz="0 0 0"/><axis xyz="0 0 1"/><limit lower="-1.5" upper="1.5" effort="10" velocity="3"/></joint>'
+        '<joint name="joint_link2" type="revolute"><parent link="Joint_link1"/><child link="Joint_link2"/>'
+        '<origin xyz="0.3 0 0"/><axis xyz="0 1 0"/><limit lower="-1.5" upper="1.5" effort="10" velocity="3"/></joint>'
+        '</robot>'
+    )
+    return {'bvh_text': hierarchy + rows, 'urdf_text': urdf_text,
+            'bvh_name': '测试.bvh', 'urdf_name': 'demo_arm.urdf'}
 
 
 @pytest.fixture
@@ -36,51 +44,6 @@ def jobs():
 def finish(jobs, job):
     jobs.thread.join(timeout=10)
     return jobs.status(job['id'])
-
-
-def test_import_convert_preview_and_download(jobs, payload):
-    job = jobs.create(payload)
-    done = finish(jobs, job)
-    assert done['state'] == 'done', done
-    assert done['progress'] == 100 and done['joint_count'] == 18
-    preview = json.loads(jobs.result(job['id'], 'preview.json'))
-    assert len(preview['source']['frames']) == 3
-    assert len(preview['robot']['frames'][0]) == 19
-    assert '<robot' in preview['robot']['urdf']
-    assert len(preview['robot']['joint_names']) == 18
-    assert len(preview['robot']['joint_positions']) == len(preview['times'])
-    assert all(len(q) == 18 for q in preview['robot']['joint_positions'])
-    assert preview['duration'] == pytest.approx(.04)
-    report = json.loads(jobs.result(job['id'], 'report.json'))
-    assert report['preview_only'] and len(report['joint_names']) == 18
-    assert jobs.result(job['id'], 'motion.npz').startswith(b'PK')
-    with pytest.raises(FileNotFoundError):
-        jobs.result(job['id'], '../robot.urdf')
-    snapshot = jobs.status(job['id'])
-    snapshot['mapping']['torso'] = 'changed'
-    assert jobs.status(job['id'])['mapping']['torso'] == 'Spine3'
-
-
-def test_unknown_model_requests_mapping_then_converts(jobs, payload):
-    payload['urdf_text'] = payload['urdf_text'].replace('Joint_link4"', 'renamed_shoulder"')
-    job = jobs.create(payload)
-    assert job['state'] == 'mapping' and job['mapping'] is None
-    import yaml
-    template = Path(__file__).resolve().parents[2] / 'bvh_broadcaster/config/half_body_robot.yaml'
-    mapping = yaml.safe_load(template.read_text())
-    mapping['arms']['right']['robot'][0] = 'renamed_shoulder'
-    jobs.start(job['id'], mapping)
-    assert finish(jobs, job)['state'] == 'done'
-
-
-def test_generic_entry_keeps_known_dual_arm_conversion(jobs, payload):
-    original = jobs.create(payload)
-    assert finish(jobs, original)['state'] == 'done'
-    expected = json.loads(jobs.result(original['id'], 'preview.json'))['robot']['joint_positions']
-    generic = jobs.create({**payload, 'retargeting': 'generic'})
-    assert generic['mapping_origin'] == 'builtin'
-    assert finish(jobs, generic)['state'] == 'done'
-    assert json.loads(jobs.result(generic['id'], 'preview.json'))['robot']['joint_positions'] == expected
 
 
 def test_generic_known_model_obeys_mimic(jobs, payload):
@@ -117,8 +80,10 @@ def test_saved_mapping_precedes_builtin_and_corrupt_mapping_needs_confirmation(t
 def test_conversion_failure_is_terminal(jobs, payload, monkeypatch):
     def fail(*args):
         raise ValueError('fixture IK failure')
-    monkeypatch.setattr('bvh_broadcaster.retarget.ArmRetargeter.convert', fail)
-    done = finish(jobs, jobs.create(payload))
+    monkeypatch.setattr('bvh_broadcaster.generic_retarget.GenericRetargeter.convert', fail)
+    job = jobs.create({**payload, 'retargeting': 'generic'})
+    jobs.start(job['id'], job['mapping'])
+    done = finish(jobs, job)
     assert done['state'] == 'failed' and done['error'] == 'fixture IK failure'
     with pytest.raises(ValueError, match='尚未完成'):
         jobs.result(done['id'], 'preview.json')
@@ -130,9 +95,10 @@ def test_only_one_conversion_can_run(jobs, payload, monkeypatch):
         started.set()
         release.wait(timeout=5)
         raise ValueError('released')
-    monkeypatch.setattr('bvh_broadcaster.retarget.ArmRetargeter.convert', blocked)
+    monkeypatch.setattr('bvh_broadcaster.generic_retarget.GenericRetargeter.convert', blocked)
     try:
-        job = jobs.create(payload)
+        job = jobs.create({**payload, 'retargeting': 'generic'})
+        jobs.start(job['id'], job['mapping'])
         assert started.wait(timeout=2)
         with pytest.raises(ValueError, match='已有转换'):
             jobs.create(payload)

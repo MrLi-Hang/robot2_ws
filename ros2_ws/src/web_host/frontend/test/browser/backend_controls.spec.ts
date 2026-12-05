@@ -5,8 +5,8 @@ test("仿真与电机后端控件共享选项并双向同步", async ({ page }) 
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/api/**", route => route.fulfill({ json:
     new URL(route.request().url()).pathname === "/api/runtime"
-      ? { control_mode: "bench", robot_model: "half_body_robot" }
-      : { groups: [], models: ["half_body_robot"] },
+      ? { control_mode: "bench", robot_model: "full_body_robot" }
+      : { groups: [], models: ["full_body_robot"] },
   }));
   await page.routeWebSocket("ws://127.0.0.1:9090", socket => {
     socket.onMessage(raw => {
@@ -22,8 +22,8 @@ test("仿真与电机后端控件共享选项并双向同步", async ({ page }) 
           { path: "/dev/example1", label: "模拟器 1", accessible: true },
           { path: "/dev/example2", label: "不可访问", accessible: false },
         ]),
-        simulation_models: ["half_body_robot"],
-        mujoco_models: ["half_body_robot"],
+        simulation_models: ["full_body_robot"],
+        mujoco_models: ["full_body_robot"],
       } : { ok: true, status_json: "{}", response_json: '{"ok":true,"motors":[]}' };
       socket.send(JSON.stringify({
         op: "service_response", id: message.id, service: message.service,
@@ -32,7 +32,7 @@ test("仿真与电机后端控件共享选项并双向同步", async ({ page }) 
     });
   });
   await page.goto("/workbench/#/sim");
-  await expect(page.locator("#simModel")).toHaveValue("half_body_robot");
+  await expect(page.locator("#simModel")).toHaveValue("full_body_robot");
 
   const transport = page.locator("#simTransport");
   const backendTransport = page.locator("#motorBackendTransport");

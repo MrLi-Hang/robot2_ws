@@ -100,7 +100,7 @@ def test_lease_ttl_expiration():
 def test_write_gating_bench_and_readonly_modes(tmp_path):
     gw = MockRosGateway()
     gw.register_service_handler('/motor/get_device_info', lambda req: {'topology': [], 'id': req['motor_id']})
-    gw.register_service_handler('/bench/options', lambda _req: {'models': ['half_body_robot']})
+    gw.register_service_handler('/bench/options', lambda _req: {'models': ['full_body_robot']})
     gw.register_service_handler('/motor/submit_policy', lambda _req: {'accepted': True})
     gw.register_service_handler('/bench/start_simulation', lambda _req: {'ok': True})
     gw.register_service_handler('/bench_manager/set_parameters_atomically', lambda _req: {'successful': True})
@@ -118,7 +118,7 @@ def test_write_gating_bench_and_readonly_modes(tmp_path):
             ('/api/control/joint-target', {'names': ['j1'], 'positions': [0.1]}),
             ('/api/control/trajectory', {'joint_names': ['j1'], 'points': [{'positions': [0.1], 'time_from_start_ms': 100}]}),
             ('/api/motor/policy', {'session_id': 1, 'targets': [{'motor_id': 1, 'enabled': True}]}),
-            ('/api/bench/simulation/start', {'payload': {'model': 'half_body_robot'}}),
+            ('/api/bench/simulation/start', {'payload': {'model': 'full_body_robot'}}),
             ('/api/control/parameters', {'node': '/bench_manager', 'parameters': []}),
         ):
             r = client.post(url, json=body)
@@ -148,14 +148,20 @@ def test_write_gating_bench_and_readonly_modes(tmp_path):
             headers = {'X-Client-Id': 'ctrl-1', 'X-Lease-Token': acq['token']}
             assert client.post('/api/control/joint-target', json={'names': ['j1'], 'positions': [0.1], 'stamp_ns': 123456, 'frame_id': 'manual-1'}, headers=headers).status_code == 200
             assert client.post('/api/sim/joint-target', json={'names': ['j1'], 'positions': [0.2], 'frame_id': 'sim-session-9'}, headers=headers).status_code == 200
-            assert client.post('/api/control/trajectory', json={'joint_names': ['j1'], 'points': [{'positions': [0.2], 'time_from_start_ms': 50}], 'stamp_ns': 987654321, 'frame_id': 'workbench-trajectory/42'}, headers=headers).status_code == 200
+            assert client.post('/api/control/trajectory', json={'joint_names': ['j1'], 'points': [{'positions': [0.2], 'time_from_start_ms': 50, 'time_from_start_ns': 50_160_000}], 'stamp_ns': 987654321, 'frame_id': 'workbench-trajectory/42'}, headers=headers).status_code == 200
             assert client.post('/api/motor/policy', json={'session_id': 1, 'targets': [{'motor_id': 1, 'enabled': True}]}, headers=headers).status_code == 200
-            assert client.post('/api/bench/simulation/start', json={'payload': {'model': 'half_body_robot'}}, headers=headers).status_code == 200
+            assert client.post('/api/bench/simulation/start', json={'payload': {'model': 'full_body_robot'}}, headers=headers).status_code == 200
             assert client.post('/api/control/parameters', json={'node': '/bench_manager', 'parameters': []}, headers=headers).status_code == 200
 
             assert any(p.topic == '/control/joint_target' and p.payload['frame_id'] == 'manual-1' and p.payload['stamp_ns'] == 123456 for p in gw.publishes)
             assert any(p.topic == '/robot_sim/joint_position_target' and p.payload['frame_id'] == 'sim-session-9' for p in gw.publishes)
-            assert any(p.topic == '/control/trajectory' and p.payload['frame_id'] == 'workbench-trajectory/42' and p.payload['stamp_ns'] == 987654321 for p in gw.publishes)
+            assert any(
+                p.topic == '/control/trajectory'
+                and p.payload['frame_id'] == 'workbench-trajectory/42'
+                and p.payload['stamp_ns'] == 987654321
+                and p.payload['points'][0]['time_from_start_ns'] == 50_160_000
+                for p in gw.publishes
+            )
 
             ws.send_json({
                 'op': 'control:joint_target',
@@ -607,3 +613,36 @@ def test_control_parameters_allows_gravity_controller(tmp_path):
         'rcl_interfaces/srv/SetParametersAtomically',
         {'parameters': [{'name': 'joint_effort_gains.waist_yaw', 'value': {'type': 3, 'double_value': 1.2}}]},
     )]
+
+
+def test_ros_gateway_publish_trajectory_preserves_nanoseconds():
+    from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+    from web_host.bff.ros_gateway import RosGatewayThread
+
+    gw = RosGatewayThread(enable_sim=False)
+    published = []
+
+    class _Pub:
+        def publish(self, msg):
+            published.append(msg)
+
+    class _Clock:
+        def now(self):
+            return type('Time', (), {'nanoseconds': 1_796_000_000_000_000_000})()
+
+    gw._node = type('Node', (), {'get_clock': lambda self: _Clock()})()
+    gw._trajectory_pub = _Pub()
+    gw._JointTrajectory = JointTrajectory
+    gw._JointTrajectoryPoint = JointTrajectoryPoint
+
+    assert gw.publish_trajectory(
+        ['right_elbow_pitch'],
+        [
+            {'positions': [-0.1], 'time_from_start_ms': 2518, 'time_from_start_ns': 2_518_160_000},
+            {'positions': [-0.2], 'time_from_start_ms': 2536},
+        ],
+    )
+    assert len(published) == 1
+    pts = published[0].points
+    assert (pts[0].time_from_start.sec, pts[0].time_from_start.nanosec) == (2, 518_160_000)
+    assert (pts[1].time_from_start.sec, pts[1].time_from_start.nanosec) == (2, 536_000_000)

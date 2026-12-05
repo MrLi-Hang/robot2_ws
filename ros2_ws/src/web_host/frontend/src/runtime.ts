@@ -344,7 +344,7 @@ export const runtime = {
     if (disposed) return;
     data.setModel(name);
   },
-  async setGravityEnabled(enabled: boolean, effortGain = 1) {
+  async setGravityEnabled(enabled: boolean, effortGain?: number) {
     if (!initialized.value || disposed) throw new Error('工作区尚未就绪');
     await gravity.setGravityEnabled(enabled, effortGain);
   },

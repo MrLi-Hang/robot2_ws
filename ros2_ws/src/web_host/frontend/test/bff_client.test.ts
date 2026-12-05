@@ -117,9 +117,39 @@ describe("BffClient and Pinia stores", () => {
     const body = JSON.parse(String((fetchMock.mock.calls[0]![1] as RequestInit).body));
     expect(body).toEqual({
       joint_names: ["j1"],
-      points: [{ positions: [0.1], velocities: [], accelerations: [], effort: [], time_from_start_ms: 2500 }],
+      points: [{
+        positions: [0.1],
+        velocities: [],
+        accelerations: [],
+        effort: [],
+        time_from_start_ms: 2500,
+        time_from_start_ns: 2_500_000_000,
+      }],
       stamp_ns: 12_000_000_345,
       frame_id: "workbench-trajectory/99",
     });
+  });
+
+  it("preserves sub-millisecond time_from_start_ns on publishTrajectory", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () => JSON.stringify({ accepted: true, published: true, topic: "/control/trajectory", timestamp_ms: 1 }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new BffClient("client-traj-ns");
+    await client.publishTrajectory({
+      joint_names: ["j1"],
+      points: [{ positions: [0.2], time_from_start: { sec: 2, nanosec: 518_160_000 } }],
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(String((fetchMock.mock.calls[0]![1] as RequestInit).body));
+    expect(body.points).toEqual([{
+      positions: [0.2],
+      velocities: [],
+      accelerations: [],
+      effort: [],
+      time_from_start_ms: 2518,
+      time_from_start_ns: 2_518_160_000,
+    }]);
   });
 });

@@ -39,6 +39,7 @@ export interface DiagnosticsSnapshot {
 export interface ExecuteConfigRequest {
   request: Record<string, unknown>;
   timeout_ms?: number;
+  model?: string;
 }
 
 export interface HTTPValidationError {
@@ -84,11 +85,7 @@ export interface LeaseState {
 }
 
 export interface NodeParametersRequest {
-  node:
-    | "/bench_manager"
-    | "/workbench_control"
-    | "/firmware_topic_bridge"
-    | "/host_control/gravity_controller";
+  node: "/bench_manager" | "/workbench_control" | "/firmware_topic_bridge" | "/host_control/gravity_controller";
   parameters: Record<string, unknown>[];
 }
 
@@ -173,7 +170,8 @@ export interface TrajectoryPoint {
   velocities?: number[];
   accelerations?: number[];
   effort?: number[];
-  time_from_start_ms: number;
+  time_from_start_ms?: number;
+  time_from_start_ns?: number | null;
 }
 
 export interface TrajectoryRequest {

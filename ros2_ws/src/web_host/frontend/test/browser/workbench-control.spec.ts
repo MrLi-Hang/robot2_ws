@@ -6,7 +6,7 @@ test('工作台模型可选，普通策略直接发布，无托管流程', async
   await page.route('**/api/**',route=>{
     const path=new URL(route.request().url()).pathname;
     if(path==='/api/runtime') return route.fulfill({json:{control_mode:'bench'}});
-    if(path==='/api/models') return route.fulfill({json:{models:['half_body_robot','robot_leg']}});
+    if(path==='/api/models') return route.fulfill({json:{models:['full_body_robot','robot_leg']}});
     if(path==='/api/model-transmissions') return route.fulfill({json:{groups:[],direct_joints:{}}});
     return route.fulfill({json:{actions:[],motor_types:{}}});
   });

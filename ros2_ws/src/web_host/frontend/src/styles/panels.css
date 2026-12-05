@@ -91,6 +91,13 @@
 .act-row .act-name:hover { text-decoration: underline; color: var(--text); }
 .act-row .act-meta { white-space: nowrap; }
 .act-row.playing { background: rgba(61, 155, 255, 0.12); }
+.act-region-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 4px 0; border-top: 1px solid var(--line); }
+.act-region-label { font-size: 11px; color: var(--muted); }
+.act-region-presets, .act-region-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.act-region-divider { width: 1px; height: 14px; background: var(--line-2); }
+.act-chip { padding: 2px 7px; font-size: 11px; border-radius: 4px; border: 1px solid var(--line-2); background: #141c20; color: var(--muted); cursor: pointer; }
+.act-chip.active { color: var(--accent); border-color: var(--accent); background: #162a23; }
+.act-chip:disabled { opacity: 0.45; cursor: not-allowed; }
 .act-preview { margin: 0 0 4px; padding: 4px 6px; max-height: 300px; overflow: auto;
   background: #080c13; border: 1px solid var(--line); border-radius: var(--radius-sm);
   color: #aab8cc; font-size: var(--fs-xs); flex: 0 0 auto; }
@@ -168,7 +175,7 @@ details[open] > summary::before { content: '▾'; }
 .joint-row .jpos { grid-column: 3; grid-row: 1; }
 .joint-row .jstate { grid-column: 4; grid-row: 1; }
 .joint-slider-control { grid-column: 2 / -1; grid-row: 2; display: grid;
-  grid-template-columns: 46px minmax(30px, 1fr) 46px; gap: 3px; align-items: center; min-width: 0; }
+  grid-template-columns: 22px 44px 20px minmax(30px, 1fr) 20px 44px 22px; gap: 3px; align-items: center; min-width: 0; }
 .joint-row .joint-bound { padding: 3px 1px; font: 9px var(--mono); background: transparent;
   color: var(--dim-2); border: 1px solid transparent; border-bottom-color: var(--line); }
 .joint-row .joint-bound:hover { color: var(--accent); border-color: var(--line); }

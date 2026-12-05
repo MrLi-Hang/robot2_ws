@@ -11,18 +11,9 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-it("默认半身模型的初始映射包含两侧全部电机", async () => {
-  const { MODEL, JOINT_OF_MOTOR } = await import("../src/core/store.ts");
-  expect(MODEL).toBe("half_body_robot");
-  expect(Object.keys(JOINT_OF_MOTOR).map(Number)).toEqual(
-    Array.from({ length: 18 }, (_, index) => index + 1),
-  );
-  expect(Object.values(JOINT_OF_MOTOR)).toEqual([
-    "joint_link1", "joint_link2", "joint_link3", "joint_link4", "joint_link5",
-    "joint_link6", "joint_link7", "joint_link8", "joint_link9",
-    "joint_link1.1", "joint_link2.2", "joint_link3.3", "joint_link4.4",
-    "joint_link5.5", "joint_link6.6", "joint_link7.7", "joint_link8.8", "joint_link9.9",
-  ]);
+it("默认模型为全身模型", async () => {
+  const { MODEL } = await import("../src/core/store.ts");
+  expect(MODEL).toBe("full_body_robot");
 });
 
 it("控制话题使用主机控制器入口和对应消息类型", async () => {

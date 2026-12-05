@@ -3,7 +3,12 @@ import { store, MODEL, DIRTY, markDirty } from '../core/store';
 import { $ } from '../core/format';
 import { createJointRow, STALE_MS } from './jointRow';
 import { buildJointTarget, jointControlError } from '../core/joint_control';
-import { jointLimitsParameter } from '../core/joint_limits';
+import {
+  hasAnyCustomJointLimits,
+  jointLimitsParameter,
+  resetAllJointLimitsParameter,
+  resetJointLimitParameter,
+} from '../core/joint_limits';
 import { releaseHold } from '../core/gravity_control';
 import { describeMotorEnable } from '../core/motor_enable';
 import { pub, ensurePublisher, isConnected, getConnectionGeneration, callService } from '../core/ros';
@@ -24,6 +29,7 @@ export function mount(root: HTMLElement, _ctx: any): MountedPanel {
 
   const toggle = root.querySelector<HTMLInputElement>('#jointSliderUnlock')!;
   const unitButton = root.querySelector<HTMLButtonElement>('#btnJointUnit');
+  const resetAllButton = root.querySelector<HTMLButtonElement>('#btnResetAllLimits');
   const filterInput = root.querySelector<HTMLInputElement>('#jointFilter');
   let unitMode: 'rad' | 'deg' = localStorage.getItem('robot2.jointUnit') === 'deg' ? 'deg' : 'rad';
   if (unitButton) {
@@ -94,7 +100,11 @@ export function mount(root: HTMLElement, _ctx: any): MountedPanel {
     render(new Set([DIRTY.STATUS]));
   };
 
-  const applyParameters = async (parameters: any[], expected: Record<string, { lower: number; upper: number }>) => {
+  const applyParameters = async (
+    parameters: any[],
+    isConfirmed: (data: any) => boolean,
+    successMessage: string,
+  ) => {
     if (!bridgeReady() || pending) throw new Error('主机未就绪或正在更新关节控制设置');
     const model = MODEL, connection = getConnectionGeneration(), started = Date.now();
     for (const entry of entries) entry.cancel();
@@ -115,10 +125,9 @@ export function mount(root: HTMLElement, _ctx: any): MountedPanel {
             || (runtime.data?.control_service || '/firmware_topic_bridge/set_parameters_atomically') !== service) {
           throw new Error('连接、模型或主机控制会话已变化，请重新提交限位');
         }
-        if (runtime.data?.model === model && runtime.last >= started
-            && Object.entries(expected).every(([name, bounds]) =>
-              runtime.data.joint_limits?.[name]?.lower === bounds.lower
-              && runtime.data.joint_limits?.[name]?.upper === bounds.upper)) return '主机关节限位已生效（已回读确认）';
+        if (runtime.data?.model === model && runtime.last >= started && isConfirmed(runtime.data)) {
+          return successMessage;
+        }
         await new Promise(resolve => setTimeout(resolve, 50));
       }
       throw new Error('主机已受理，但限位回读未确认；请核对当前生效范围');
@@ -127,10 +136,67 @@ export function mount(root: HTMLElement, _ctx: any): MountedPanel {
       if (!disposed) render(new Set([DIRTY.STATUS]));
     }
   };
+  const approx = (a: unknown, b: number) => typeof a === 'number' && Math.abs(a - b) <= 1e-6;
+  const limitEditError = (name?: string): string => {
+    if (simulationSelected()) return '仿真模式下使用模型几何范围，不支持自定义限位';
+    if (!bridgeReady()) return '主机控制会话未就绪';
+    if (pending) return '正在更新关节控制设置';
+    const cmd = store.commandStatus.data;
+    if (cmd?.model === MODEL) {
+      const active = Array.isArray(cmd.active_controllers) ? cmd.active_controllers : [];
+      const activeMotion = active.filter((c: string) => c !== 'gravity_controller');
+      if (activeMotion.length || cmd.return_mode?.enabled || ['follow', 'trajectory', 'return'].includes(cmd.mode)) {
+        return '请先停止运动控制器，再修改关节限位（失能或纯重力补偿态可修改）';
+      }
+    }
+    if (name && !store.transmissionStatus.data?.joint_names?.includes(name)) {
+      return '该关节未接入当前控制会话';
+    }
+    return '';
+  };
   const syncLimits = (joint: any, side: 'lower' | 'upper', value: number) => {
     const parameter = jointLimitsParameter(store, MODEL, { name: joint.name, side, value });
-    return applyParameters([parameter], JSON.parse(parameter.value.string_value).joint_limits);
+    const expected = JSON.parse(parameter.value.string_value).joint_limits;
+    return applyParameters([parameter], (data: any) => {
+      const target = data.configured_joint_limits?.[joint.name] ?? data.joint_limits?.[joint.name];
+      const exp = expected[joint.name];
+      return Boolean(target && exp && approx(target.lower, exp.lower) && approx(target.upper, exp.upper));
+    }, '主机关节限位已生效并保存（已回读确认）');
   };
+  const resetJointLimit = (joint: any) => {
+    const parameter = resetJointLimitParameter(store, MODEL, joint.name);
+    return applyParameters([parameter], (data: any) => (
+      Array.isArray(data.custom_joint_limit_names)
+        ? !data.custom_joint_limit_names.includes(joint.name)
+        : true
+    ), `已恢复 ${joint.name} 默认限位`);
+  };
+  const resetAllLimits = () => {
+    const parameter = resetAllJointLimitsParameter(store, MODEL);
+    return applyParameters([parameter], (data: any) => (
+      Array.isArray(data.custom_joint_limit_names)
+        ? data.custom_joint_limit_names.length === 0
+        : true
+    ), '已恢复全部关节默认限位');
+  };
+  if (resetAllButton) {
+    resetAllButton.addEventListener('click', async () => {
+      if (disposed || resetAllButton.disabled) return;
+      if (!window.confirm('确认将全部自定义关节软限位恢复为模型默认值？')) return;
+      try {
+        const confirmation = await resetAllLimits();
+        if (!disposed) {
+          result.textContent = confirmation;
+          result.classList.remove('warn');
+        }
+      } catch (error: any) {
+        if (!disposed) {
+          result.textContent = String(error?.message || error);
+          result.classList.add('warn');
+        }
+      }
+    });
+  }
   const sendError = (name: string) => {
     if (simulationSelected()) {
       if (!store.conn.connected || store.runtimeMode === 'readonly') return '工作台未连接或只读';
@@ -151,15 +217,22 @@ export function mount(root: HTMLElement, _ctx: any): MountedPanel {
     if (blocked) throw new Error(blocked);
     if (simulationSelected()) {
       const { lower, upper, session } = simulationBounds(joint.name)!;
-      if (!Number.isFinite(value) || value < lower || value > upper) throw new Error('目标超出仿真范围');
-      if (!pub('simJointTarget', { header: { frame_id: session }, name: [joint.name], position: [value] })) {
+      if (!Number.isFinite(value)) throw new Error('目标必须为有限值');
+      const clampedVal = Math.min(upper, Math.max(lower, value));
+      if (!pub('simJointTarget', { header: { frame_id: session }, name: [joint.name], position: [clampedVal] })) {
         throw new Error('连接已断开，未提交目标');
       }
-      return `已提交 ${value.toFixed(3)} rad`;
+      return clampedVal !== value
+        ? `已钳位至 ${clampedVal.toFixed(3)} rad`
+        : `已提交 ${clampedVal.toFixed(3)} rad`;
     }
     const message = buildJointTarget(store, MODEL, joint, value);
+    const sentVal = message.position[0]!;
     if (!pub('jointTarget', message)) throw new Error('连接已断开，未提交目标');
-    return `已提交 ${value.toFixed(3)} ${joint.type === 'prismatic' ? 'm' : 'rad'}，请核对实际反馈`;
+    const unit = joint.type === 'prismatic' ? 'm' : 'rad';
+    return sentVal !== value
+      ? `已钳位至 ${sentVal.toFixed(3)} ${unit}，请核对实际反馈`
+      : `已提交 ${sentVal.toFixed(3)} ${unit}，请核对实际反馈`;
   };
 
   const render = (dirty: Set<string>) => {
@@ -186,12 +259,18 @@ export function mount(root: HTMLElement, _ctx: any): MountedPanel {
     toggle.disabled = simSelected || !store.conn.connected || !motorView.anyEnabled;
     const hostReject = !simSelected && store.commandStatus.data?.model === MODEL
       ? String(store.commandStatus.data.reject || '') : '';
+    const hostClamp = !simSelected && store.commandStatus.data?.model === MODEL
+      ? String(store.commandStatus.data.clamp_notice || '') : '';
     const reason = simSelected ? sim?.reject || (sim ? '' : '等待 MuJoCo 位置控制')
       : hostReject ? `主机拒绝：${hostReject}`
       : !motorView.anyEnabled ? '请先在顶栏开启「整机使能」' : '';
     result.textContent = simSelected ? reason || 'MuJoCo 位置控制'
-      : reason || motorView.statusText || (slidersUnlocked ? '滑块已解锁（拖动实时跟随）' : '滑块已锁定（勾选解锁后可拖动）');
+      : reason || motorView.statusText || hostClamp || (slidersUnlocked ? '滑块已解锁（拖动实时跟随）' : '滑块已锁定（勾选解锁后可拖动）');
     result.classList.toggle('warn', Boolean(reason || motorView.warn));
+    if (resetAllButton) {
+      resetAllButton.hidden = simSelected || !bridgeReady() || !hasAnyCustomJointLimits(store, MODEL);
+      resetAllButton.disabled = Boolean(limitEditError());
+    }
     const source = $('jointFeedbackSource'), feedback = store.bench.feedback;
     if (source) {
       source.textContent = feedback ? (feedback.error ||
@@ -204,7 +283,7 @@ export function mount(root: HTMLElement, _ctx: any): MountedPanel {
       key = next;
       for (const entry of entries) entry.dispose();
       entries = joints.map(joint => createJointRow(joint, {
-        send, sendError, syncLimits, simulationBounds, commandContext,
+        send, sendError, syncLimits, resetJointLimit, limitEditError, simulationBounds, commandContext,
         displayDeg: () => unitMode === 'deg',
       }));
       list.replaceChildren(...entries.map(entry => entry.element));

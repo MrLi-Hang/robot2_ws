@@ -1,7 +1,7 @@
 // 电机状态：按电机编号显示，点击只选中。电机是固件执行器，与关节（TF 侧）分开显示。
 import { store, DIRTY, orderedMotorIds, targetOf } from '../core/store';
 import { describeMotorState } from '../core/motor_state';
-import { $, fmt, ageText, busLabel, FAULT_NAMES } from '../core/format';
+import { $, fmt, ageText, busLabel } from '../core/format';
 import type { MountedPanel } from '../contracts';
 
 const cardMarkup = new WeakMap<Element, string>();
@@ -10,7 +10,7 @@ const escapeHtml = (value: any) => String(value).replace(/[&<>"']/g,
 
 function stateTextOf(id: number) {
   const view = describeMotorState(store, id);
-  return { fault: view.fault, text: `${view.connection} · ${view.lifecycle} · ${view.execution} · ${view.health} · ${view.protocol}` };
+  return { fault: view.fault || view.vendorFaultCode, text: `${view.connection} · ${view.lifecycle} · ${view.execution} · ${view.health} · ${view.protocol}` };
 }
 
 function fullDetail(id: number): string {
@@ -19,7 +19,7 @@ function fullDetail(id: number): string {
   const tgt = targetOf(id);
   const err = (mo.target_source === 2 || !Number.isFinite(tgt) || !Number.isFinite(mo.position))
     ? '--' : fmt(tgt - mo.position, 4) + ' rad';
-  const { fault } = stateTextOf(id);
+  const view = describeMotorState(store, id);
   return [
     `位置 ${fmt(mo.position, 3)} rad`,
     `速度 ${fmt(mo.velocity, 3)} rad/s`,
@@ -28,7 +28,7 @@ function fullDetail(id: number): string {
     `温度 ${fmt(st.temperature, 1)} °C`,
     `跟随误差 ${err}`,
     `命令源 ${['无', '快照', '轨迹'][mo.target_source] || '--'}`,
-    `故障 ${fault ? (FAULT_NAMES[fault] || fault) : '无'}`,
+    view.fault || view.vendorFaultCode ? view.health : '故障 无',
     `测量年龄 ${ageText(mo.state_age_ms)}`,
   ].join(' · ');
 }
@@ -37,7 +37,7 @@ function cardHtml(id: number): string {
   const r = store.motors.get(id) || {};
   const t = r.topo || {}, st = r.status || {}, mo = r.motion || {};
   const view = describeMotorState(store, id);
-  const online = view.online, fault = view.fault;
+  const online = view.online, fault = view.fault || view.vendorFaultCode;
   const text = `${view.connection} · ${view.lifecycle} · ${view.execution} · ${view.health} · ${view.protocol}`;
   const state = view.lifecycle;
   const bus = Number.isInteger(st.bus_index) ? st.bus_index : t.bus_index;

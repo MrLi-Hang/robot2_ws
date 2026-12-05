@@ -620,3 +620,195 @@ it('playAction with returnToZero appends zero hold only on normal non-zero finis
   expect(sentAfterStop).toHaveLength(1);
   expect(submitPolicy).not.toHaveBeenCalled();
 });
+
+it('buildBvhPlan supports speed scaling and clamps speedup to joint_velocity_limits', async () => {
+  const { store, model } = await bvhFixture();
+  const { buildBvhPlan } = await import('../src/core/bvh_playback.ts');
+  store.transmissionStatus.data.joint_velocity_limits = { yaw: 3.14, pitch: 2 };
+  const motion = {
+    joint_names: ['yaw', 'pitch'],
+    positions: [[0, 0], [0.04, 0.01], [0.08, 0.02], [0.04, 0.02]],
+    frame_time: 0.1,
+  };
+  const slow = buildBvhPlan(motion, store, model, 2500, 0.5);
+  expect(slow.timeScale).toBe(2);
+  expect(slow.limitClamped).toBe(false);
+  expect(slow.points[1].time_from_start).toEqual({ sec: 2, nanosec: 700000000 });
+  expect(slow.points[3].time_from_start).toEqual({ sec: 3, nanosec: 100000000 });
+
+  const fast = buildBvhPlan(motion, store, model, 2500, 2);
+  expect(fast.timeScale).toBe(0.5);
+  expect(fast.limitClamped).toBe(false);
+  expect(fast.points[1].time_from_start).toEqual({ sec: 2, nanosec: 550000000 });
+
+  store.transmissionStatus.data.joint_velocity_limits = { yaw: 0.5, pitch: 2 };
+  const clamped = buildBvhPlan(motion, store, model, 2500, 2);
+  expect(clamped.limitClamped).toBe(true);
+  expect(clamped.timeScale).toBeGreaterThan(0.5);
+  const seconds = (p: any) => p.time_from_start.sec + p.time_from_start.nanosec / 1e9;
+  for (let i = 1; i < clamped.points.length; i++) {
+    const before = clamped.points[i - 1], after = clamped.points[i];
+    const dt = seconds(after) - seconds(before);
+    const p = before.positions[0], q = after.positions[0];
+    const a = 2 * p - 2 * q + dt * (before.velocities[0] + after.velocities[0]);
+    const b = -3 * p + 3 * q - dt * (2 * before.velocities[0] + after.velocities[0]);
+    const c = dt * before.velocities[0];
+    for (let sample = 0; sample <= 200; sample++) {
+      const s = sample / 200;
+      expect(Math.abs((3 * a * s * s + 2 * b * s + c) / dt)).toBeLessThanOrEqual(0.5 + 1e-7);
+    }
+  }
+});
+
+it('playAction scales BVH and JSON timing, velocities, and slow initial alignment by speed', async () => {
+  const bvhCtx = await bvhFixture();
+  const runningBvh = bvhCtx.actions.playAction('wrist.bvh', { loop: false, speed: 0.5 });
+  await vi.advanceTimersByTimeAsync(900);
+  const sentBvh = pub.mock.calls.find(([k, m]) => k === 'trajectory' && m.points?.length > 0)?.[1];
+  expect(sentBvh).toBeDefined();
+  expect(sentBvh.points[0].time_from_start).toEqual({ sec: 5, nanosec: 0 });
+  expect(sentBvh.points[2].time_from_start).toEqual({ sec: 5, nanosec: 400000000 });
+  expect(bvhCtx.actions.playbackSnapshot().detail).toContain('0.5x');
+  expect(bvhCtx.actions.playbackSnapshot().detail).not.toContain('按速度限位降至');
+  const bvhTid = Number(sentBvh.header.frame_id.split('/')[1]);
+  bvhCtx.store.traj.state = { trajectory_id: bvhTid, active: false, completed: true, elapsed_ms: 5400 };
+  await vi.advanceTimersByTimeAsync(50);
+  await runningBvh;
+
+  pub.mockClear();
+  const jsonCtx = await fixture();
+  const runningJson = jsonCtx.actions.playAction('long.json', { loop: false, speed: 0.5 });
+  await vi.advanceTimersByTimeAsync(900);
+  const sentJson = pub.mock.calls.find(([k, m]) => k === 'trajectory' && m.points?.length > 0)?.[1];
+  expect(sentJson).toBeDefined();
+  expect(sentJson.points[0].time_from_start).toEqual({ sec: 5, nanosec: 0 });
+  expect(sentJson.points[1].time_from_start).toEqual({ sec: 5, nanosec: 20000000 });
+  expect(jsonCtx.actions.playbackSnapshot().detail).toContain('0.5x');
+  const jsonTid = Number(sentJson.header.frame_id.split('/')[1]);
+  jsonCtx.store.traj.state = { trajectory_id: jsonTid, active: false, completed: true, elapsed_ms: 20000 };
+  await vi.advanceTimersByTimeAsync(50);
+  await runningJson;
+});
+
+it('buildBvhPlan filters joints by selected regions and ignores unselected velocity limits', async () => {
+  const { store, model } = await bvhFixture();
+  const { buildBvhPlan } = await import('../src/core/bvh_playback.ts');
+  store.modelTransmissions.groups = [
+    { name: 'arm', motors: [{ id: 1 }], joints: ['left_shoulder_pitch'] },
+    { name: 'leg', motors: [{ id: 2 }], joints: ['left_hip_yaw'] },
+  ];
+  store.transmissionStatus.data.joint_names = ['left_shoulder_pitch', 'left_hip_yaw'];
+  store.commandStatus.data.joint_names = ['left_shoulder_pitch', 'left_hip_yaw'];
+  store.modelJoints = ['left_shoulder_pitch', 'left_hip_yaw'].map(name => ({ name, lower: -1, upper: 1 }));
+  store.transmissionStatus.data.joint_limits = {
+    left_shoulder_pitch: { lower: -1, upper: 1 },
+    left_hip_yaw: { lower: -1, upper: 1 },
+  };
+  store.transmissionStatus.data.joint_velocity_limits = { left_shoulder_pitch: 3.14, left_hip_yaw: 0.2 };
+  const motion = {
+    joint_names: ['left_shoulder_pitch', 'left_hip_yaw'],
+    positions: [[0, 0], [0.02, 0.2], [0.04, 0.4]],
+    frame_time: 0.1,
+  };
+  const armOnly = buildBvhPlan(motion, store, model, 2500, 1, new Set(['left_arm']));
+  expect(armOnly.names).toEqual(['left_shoulder_pitch']);
+  expect(armOnly.ids).toEqual([1]);
+  expect(armOnly.totalJointCount).toBe(2);
+  expect(armOnly.timeScale).toBe(1);
+  expect(armOnly.limitClamped).toBe(false);
+  expect(armOnly.points.map(p => p.positions)).toEqual([[0], [0.02], [0.04]]);
+
+  expect(() => buildBvhPlan(motion, store, model, 2500, 1, new Set(['right_arm']))).toThrow('当前所选播放部位没有可控制的关节');
+});
+
+it('playAction and returnToZero filter joints by selected regions for BVH and JSON', async () => {
+  const bvhCtx = await bvhFixture();
+  bvhCtx.store.modelTransmissions.groups = [
+    { name: 'left_arm_grp', motors: [{ id: 1 }], joints: ['left_shoulder_pitch'] },
+    { name: 'right_arm_grp', motors: [{ id: 2 }], joints: ['right_shoulder_pitch'] },
+  ];
+  bvhCtx.store.transmissionStatus.data.joint_names = ['left_shoulder_pitch', 'right_shoulder_pitch'];
+  bvhCtx.store.modelJoints = ['left_shoulder_pitch', 'right_shoulder_pitch'].map(name => ({ name, lower: -1, upper: 1 }));
+  bvhCtx.store.transmissionStatus.data.joint_limits = {
+    left_shoulder_pitch: { lower: -1, upper: 1 },
+    right_shoulder_pitch: { lower: -1, upper: 1 },
+  };
+  bvhCtx.store.transmissionStatus.data.joint_velocity_limits = { left_shoulder_pitch: 2, right_shoulder_pitch: 2 };
+  bvhCtx.store.commandStatus.data.joint_names = ['left_shoulder_pitch', 'right_shoulder_pitch'];
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path.endsWith('.urdf')) return { ok: true, text: async () => '<robot/>' };
+    if (path === '/api/motion/jobs') return { ok: true, json: async () => ({ id: 'converted', state: 'done' }) };
+    return {
+      ok: true,
+      json: async () => ({
+        joint_names: ['left_shoulder_pitch', 'right_shoulder_pitch'],
+        positions: [[0.1, 0.2], [0.15, 0.25]],
+        frame_time: 0.1,
+      }),
+    };
+  });
+  const runningBvh = bvhCtx.actions.playAction('wrist.bvh', {
+    loop: false,
+    returnToZero: true,
+    regions: new Set(['left_arm']),
+  });
+  await vi.advanceTimersByTimeAsync(900);
+  const sent1 = pub.mock.calls.filter(([k, m]) => k === 'trajectory' && m.points?.length > 0).map(([, m]) => m);
+  expect(sent1).toHaveLength(1);
+  expect(sent1[0].joint_names).toEqual(['left_shoulder_pitch']);
+  expect(bvhCtx.actions.playbackSnapshot().detail).toContain('1/2 轴');
+  const tid1 = Number(sent1[0].header.frame_id.split('/')[1]);
+  bvhCtx.store.traj.state = { trajectory_id: tid1, active: false, completed: true, elapsed_ms: 2600 };
+  await vi.advanceTimersByTimeAsync(100);
+  const sent2 = pub.mock.calls.filter(([k, m]) => k === 'trajectory' && m.points?.length > 0).map(([, m]) => m);
+  expect(sent2).toHaveLength(2);
+  expect(sent2[1].joint_names).toEqual(['left_shoulder_pitch']);
+  const tid2 = Number(sent2[1].header.frame_id.split('/')[1]);
+  bvhCtx.store.traj.state = { trajectory_id: tid2, active: false, completed: true, elapsed_ms: 2000 };
+  await vi.advanceTimersByTimeAsync(100);
+  await runningBvh;
+
+  pub.mockClear();
+  const runningZero = bvhCtx.actions.returnToZero({ regions: new Set(['right_arm']) });
+  await vi.advanceTimersByTimeAsync(900);
+  const sentZero = pub.mock.calls.find(([k, m]) => k === 'trajectory' && m.points?.length > 0)?.[1];
+  expect(sentZero).toBeDefined();
+  expect(sentZero.joint_names).toEqual(['right_shoulder_pitch']);
+  const zeroTid = Number(sentZero.header.frame_id.split('/')[1]);
+  bvhCtx.store.traj.state = { trajectory_id: zeroTid, active: false, completed: true, elapsed_ms: 1000 };
+  await vi.advanceTimersByTimeAsync(50);
+  await runningZero;
+
+  pub.mockClear();
+  const jsonCtx = await fixture();
+  jsonCtx.store.modelTransmissions.groups = [
+    { name: 'arm_l', motors: [{ id: 1 }], joints: ['left_shoulder_pitch'] },
+    { name: 'arm_r', motors: [{ id: 2 }], joints: ['right_shoulder_pitch'] },
+  ];
+  jsonCtx.store.transmissionStatus.data.joint_names = ['left_shoulder_pitch', 'right_shoulder_pitch'];
+  jsonCtx.store.commandStatus.data.joint_names = ['left_shoulder_pitch', 'right_shoulder_pitch'];
+  jsonCtx.store.motors.set(2, { status: { online: true, lifecycle: 4 }, motion: { position: 0.2 } });
+  const twoMotorAction = {
+    target_ids: [1, 2],
+    points: [
+      { motor_id: 1, time_from_start_ms: 0, position: 0.1 },
+      { motor_id: 2, time_from_start_ms: 0, position: 0.2 },
+      { motor_id: 1, time_from_start_ms: 500, position: 0.3 },
+      { motor_id: 2, time_from_start_ms: 500, position: 0.4 },
+    ],
+  };
+  vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => twoMotorAction }));
+  const runningJson = jsonCtx.actions.playAction('two.json', {
+    loop: false,
+    regions: new Set(['right_arm']),
+  });
+  await vi.advanceTimersByTimeAsync(900);
+  const sentJson = pub.mock.calls.find(([k, m]) => k === 'trajectory' && m.points?.length > 0)?.[1];
+  expect(sentJson).toBeDefined();
+  expect(sentJson.joint_names).toEqual(['right_shoulder_pitch']);
+  expect(sentJson.points[1].positions).toEqual([0.4]);
+  const jtid = Number(sentJson.header.frame_id.split('/')[1]);
+  jsonCtx.store.traj.state = { trajectory_id: jtid, active: false, completed: true, elapsed_ms: 3000 };
+  await vi.advanceTimersByTimeAsync(50);
+  await runningJson;
+});

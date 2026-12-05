@@ -51,7 +51,18 @@ onBeforeUnmount(() => {
           <button id="btnJointUnit" type="button" class="tiny-btn secondary" aria-label="切换角度单位">rad</button>
           <span id="sumJoints" class="sum">--</span>
         </summary>
-        <div id="jointControlResult" class="tiny muted" role="status" />
+        <div class="joint-status-bar">
+          <div id="jointControlResult" class="tiny muted" role="status" />
+          <button
+            id="btnResetAllLimits"
+            type="button"
+            class="tiny-btn secondary"
+            title="将全部自定义关节软限位恢复为模型默认值"
+            hidden
+          >
+            恢复默认限位
+          </button>
+        </div>
         <div id="jointFeedbackSource" class="tiny muted" />
         <input id="jointFilter" type="search" class="joint-filter" placeholder="筛选关节…" aria-label="筛选关节" hidden />
         <ul id="jointRows" class="joints">

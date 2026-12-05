@@ -19,6 +19,7 @@ const groups = computed(() => {
     name: string;
     joints: string[];
     motors: { id: number }[];
+    gravity_excluded?: boolean;
   }[];
 });
 
@@ -79,7 +80,9 @@ async function applyGlobalGain(target?: number) {
   gainStatus.value = "";
   try {
     await runtime.setGravityGain(val);
-    gainStatus.value = `全局重力比例已生效：${val.toFixed(2)}`;
+    gainStatus.value = gravityState.value.enabled === true
+      ? `全局重力比例已生效：${val.toFixed(2)}`
+      : `全局重力比例已预设：${val.toFixed(2)}（开启重力补偿后生效）`;
   } catch (e) {
     gainStatus.value = e instanceof Error ? e.message : String(e);
   } finally {
@@ -163,10 +166,27 @@ function saveStoredAngles() {
   }
 }
 
+function isCoupledGroup(group: { joints: string[]; motors: { id: number }[] }): boolean {
+  return group.joints.length > 1 || group.motors.length > 1;
+}
+
+function isGravityExcludedGroup(group: { joints: string[]; motors: { id: number }[]; gravity_excluded?: boolean }): boolean {
+  return group.gravity_excluded === true || isCoupledGroup(group);
+}
+
+function mandatoryLockedGroupNames(): string[] {
+  return groups.value.filter(isGravityExcludedGroup).map((g) => g.name);
+}
+
+function withMandatoryLocked(names: string[]): string[] {
+  const set = new Set([...names, ...mandatoryLockedGroupNames()]);
+  return groups.value.map((g) => g.name).filter((n) => set.has(n));
+}
+
 function applyDefaultLockedPreset() {
   lockedGroups.value = groups.value
     .filter((g) => {
-      if (g.joints.length > 1 || g.motors.length > 1) return true;
+      if (isGravityExcludedGroup(g)) return true;
       return g.motors.some((m) => {
         const modelName = store.motors.get(Number(m.id))?.topo?.model_name || "";
         return /vaxor/i.test(modelName);
@@ -176,14 +196,19 @@ function applyDefaultLockedPreset() {
 }
 
 watch(
-  [() => snapshot.value.model, modelJoints],
-  ([model, joints]) => {
-    loadStoredAngles(
-      model || MODEL,
-      joints.map((j) => j.name),
-    );
+  [() => snapshot.value.model, modelJoints, groups],
+  ([model, joints], oldVal) => {
+    const prevModel = oldVal?.[0];
+    if (model !== prevModel || !Object.keys(anglesDeg.value).length) {
+      loadStoredAngles(
+        model || MODEL,
+        joints.map((j) => j.name),
+      );
+    }
     if (!lockedGroups.value.length && groups.value.length) {
       applyDefaultLockedPreset();
+    } else if (groups.value.length) {
+      lockedGroups.value = withMandatoryLocked(lockedGroups.value);
     }
   },
   { immediate: true },
@@ -206,10 +231,12 @@ function groupMotorLabel(group: { motors: { id: number }[] }): string {
 }
 
 function toggleGroupLock(groupName: string, locked: boolean) {
+  const group = groups.value.find((g) => g.name === groupName);
+  if (group && isGravityExcludedGroup(group) && !locked) return;
   const set = new Set(lockedGroups.value);
   if (locked) set.add(groupName);
   else set.delete(groupName);
-  lockedGroups.value = groups.value.map((g) => g.name).filter((n) => set.has(n));
+  lockedGroups.value = withMandatoryLocked(Array.from(set));
 }
 
 function captureCurrentPose() {
@@ -329,8 +356,8 @@ async function submitReturnMode(enabled: boolean) {
               :disabled="!initialized || gainBusy"
               style="width:68px;"
             />
-            <button type="button" class="tiny-btn secondary" :disabled="!initialized || gainBusy || gravityState.enabled !== true" @click="applyGlobalGain()">应用</button>
-            <button type="button" class="tiny-btn secondary" :disabled="!initialized || gainBusy || gravityState.enabled !== true" @click="applyGlobalGain(1.0)">1.0</button>
+            <button type="button" class="tiny-btn secondary" :disabled="!initialized || gainBusy || gravityState.effortGain === null || gravityState.pending" @click="applyGlobalGain()">应用</button>
+            <button type="button" class="tiny-btn secondary" :disabled="!initialized || gainBusy || gravityState.effortGain === null || gravityState.pending" @click="applyGlobalGain(1.0)">1.0</button>
           </div>
           <div v-if="gainStatus" class="tiny muted" role="status">{{ gainStatus }}</div>
 
@@ -399,7 +426,7 @@ async function submitReturnMode(enabled: boolean) {
           <div class="compliance-row" style="margin-top:4px;">
             <span class="tiny muted">分组预设：</span>
             <button type="button" class="tiny-btn secondary" :disabled="returnBusy" @click="applyDefaultLockedPreset">差动/小电机锁定</button>
-            <button type="button" class="tiny-btn secondary" :disabled="returnBusy" @click="lockedGroups = []">全柔顺</button>
+            <button type="button" class="tiny-btn secondary" :disabled="returnBusy" @click="lockedGroups = mandatoryLockedGroupNames()">仅非补偿锁定</button>
             <button type="button" class="tiny-btn secondary" :disabled="returnBusy" @click="lockedGroups = groups.map(g => g.name)">全锁定</button>
           </div>
 
@@ -408,11 +435,11 @@ async function submitReturnMode(enabled: boolean) {
               <input
                 type="checkbox"
                 :checked="lockedGroups.includes(g.name)"
-                :disabled="returnBusy"
+                :disabled="returnBusy || isGravityExcludedGroup(g)"
                 @change="toggleGroupLock(g.name, ($event.target as HTMLInputElement).checked)"
               />
               <span class="group-name">{{ g.name }}</span>
-              <span class="tiny muted">{{ lockedGroups.includes(g.name) ? "位置锁定" : "柔顺回正" }} · {{ groupMotorLabel(g) }}</span>
+              <span class="tiny muted">{{ isCoupledGroup(g) ? "耦合连杆 · 高刚度位置控制" : isGravityExcludedGroup(g) ? "不重力补偿 · 高刚度位置控制" : (lockedGroups.includes(g.name) ? "位置锁定" : "柔顺回正") }} · {{ groupMotorLabel(g) }}</span>
             </label>
           </div>
 

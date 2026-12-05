@@ -191,10 +191,10 @@ def test_builtin_arm_template_and_unsupported_model_preserve_shared_jobs(import_
     from web_host.vdmocap_import import ImportConflict, import_capture
 
     jobs = import_jobs
-    req = {'name': '双臂.bvh', 'model': 'half_body_robot', 'capture': capture()}
+    req = {'name': '全身.bvh', 'model': 'full_body_robot', 'capture': capture()}
     for _ in range(3):
         result = import_capture(jobs, req)
-        assert result['matched_targets'] == 6 and result['joint_count'] == 18
+        assert result['matched_targets'] == 16 and result['joint_count'] == 37
     previous_ids = tuple(jobs.jobs)
     with pytest.raises(ValueError, match='缺少已确认'):
         import_capture(jobs, {**req, 'model': 'trial_arm_7dof'})

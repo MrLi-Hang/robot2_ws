@@ -696,3 +696,75 @@ it("confirm 阻塞超过 2.5s 后等待最新 /motor/state 到达再完成默认
   vi.restoreAllMocks();
   ros.disconnect();
 });
+
+it("全局设零与默认量程自动跳过 disabled_motor_ids，不因禁用电机的故障锁死全局操作", async () => {
+  const { ros } = await connected();
+  const { MODEL, store } = await import("../src/core/store.ts");
+  const device = await import("../src/core/device.ts");
+  store.configSessionId = "9";
+  store.commandStatus = { last: Date.now(), data: { mode: "stopped", active_controllers: [], pending_goal_ids: [] } };
+  store.modelTransmissions = { model: MODEL, disabled_motor_ids: [2], groups: [] };
+  store.transmissionStatus = { last: Date.now(), data: { model: MODEL, disabled_motor_ids: [3] } };
+  store.motors.set(1, { topo: { motor_id: 1, protocol: 1, model_name: "cerb_r58_101", capability_flags: 9, online: true } });
+  store.motors.set(2, { topo: { motor_id: 2, protocol: 1, model_name: "cerb_r58_101", capability_flags: 9, online: true } });
+  store.motors.set(3, { topo: { motor_id: 3, protocol: 1, model_name: "cerb_r58_101", capability_flags: 9, online: true } });
+  store.motors.set(4, { topo: { motor_id: 4, protocol: 1, model_name: "cerb_r48_101", capability_flags: 9, online: true } });
+  store.controlStates = {
+    seen: true, valid: true, at: Date.now(), sourceTimeNs: 9000000000, session: 9, sequence: 1,
+    byId: new Map([
+      [1, { motor_id: 1, online: true, control_lifecycle: 2, execution_state: 1, policy_enabled: false, motion_enabled: false, state_age_ms: 5, unified_fault_code: 0, vendor_fault_code: 0, last_failure_reason: 0, policy_generation: 1 }],
+      [2, { motor_id: 2, online: true, control_lifecycle: 2, execution_state: 1, policy_enabled: false, motion_enabled: false, state_age_ms: 5, unified_fault_code: 0, vendor_fault_code: 0, last_failure_reason: 0, policy_generation: 1 }],
+      [3, { motor_id: 3, online: true, control_lifecycle: 4, execution_state: 1, policy_enabled: false, motion_enabled: false, state_age_ms: 5, unified_fault_code: 1, vendor_fault_code: 9, last_failure_reason: 0, policy_generation: 1 }],
+      [4, { motor_id: 4, online: true, control_lifecycle: 2, execution_state: 1, policy_enabled: false, motion_enabled: false, state_age_ms: 5, unified_fault_code: 0, vendor_fault_code: 0, last_failure_reason: 0, policy_generation: 1 }],
+    ]),
+  };
+  vi.stubGlobal("window", { confirm: () => true });
+
+  expect(device.zeroEligibleMotorIds()).toEqual({ eligible: [1, 4], skipped: [], disabled: [2, 3] });
+  expect(device.allMotorsZeroError()).toBe("");
+  expect(device.globalMitTargetIds().eligible.map(e => e.id)).toEqual([1, 4]);
+  expect(device.globalMitTargetIds().disabled).toEqual([2, 3]);
+  expect(device.globalMitScaleError()).toBe("");
+
+  const pZero = device.setAllMotorsZero();
+  for (const [idx, expectedId] of [1, 4].entries()) {
+    await vi.waitFor(() => expect(Service.calls).toHaveLength(idx + 1));
+    expect(Service.calls[idx]!.request.request).toMatchObject({ kind: 1, command: 2, motor_id: expectedId });
+    Service.calls[idx]!.complete({ result: result(Service.calls[idx]!.request.request.request_id, 1) });
+  }
+  expect(await pZero).toBe(true);
+  expect(store.results.get("paramResult").text).toContain("已跳过 2 台配置禁用电机");
+
+  const pMit = device.applyDefaultMitScalesToAllMotors();
+  await vi.waitFor(() => expect(Service.calls).toHaveLength(3));
+  expect(Service.calls[2]!.request.request.targets).toEqual([
+    { motor_id: 1, field: 6, value: 45 },
+    { motor_id: 1, field: 8, value: 100 },
+    { motor_id: 1, field: 9, value: 20 },
+    { motor_id: 4, field: 6, value: 12 },
+    { motor_id: 4, field: 8, value: 50 },
+    { motor_id: 4, field: 9, value: 10 },
+  ]);
+  Service.calls[2]!.complete({ result: { ...result(Service.calls[2]!.request.request.request_id, 1), completed_targets: 6 } });
+
+  for (const [idx, expectedId] of [1, 4].entries()) {
+    const callIdx = 3 + idx;
+    await vi.waitFor(() => expect(Service.calls).toHaveLength(callIdx + 1));
+    expect(Service.calls[callIdx]!.request.request).toMatchObject({ kind: 1, command: 5, motor_id: expectedId });
+    Service.calls[callIdx]!.complete({ result: { ...result(Service.calls[callIdx]!.request.request.request_id, 1), completed_targets: 1 } });
+  }
+  await vi.waitFor(() => expect(Service.calls).toHaveLength(6));
+  Service.calls[5]!.complete({
+    info: {
+      topology: [
+        { motor_id: 1, protocol: 1, model_name: "cerb_r58_101", capability_flags: 9 },
+        { motor_id: 4, protocol: 1, model_name: "cerb_r48_101", capability_flags: 9 },
+      ],
+      params: [],
+    },
+  });
+  expect(await pMit).toBe(true);
+  expect(store.results.get("paramResult").text).toContain("已跳过 2 台配置禁用电机");
+
+  ros.disconnect();
+});

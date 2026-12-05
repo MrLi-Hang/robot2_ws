@@ -65,3 +65,37 @@ it('snapshot capacity does not restrict the configured uint16 motor identities',
   expect(api.applyControlState(s.controlStates,message({control_states:[motor({motor_id:120})]}),1000)).toBe(true);
   expect(api.describeMotorState(s,120,1100).canCommand).toBe(true);
 });
+it('online faulted motor shows 故障 and hex vendor_fault_code without 反馈超时', () => {
+  const s=state();
+  api.applyControlState(s.controlStates,message({control_states:[motor({
+    control_lifecycle:2,policy_enabled:false,state_age_ms:200000,unified_fault_code:2,vendor_fault_code:0x0303,
+  })]}),1000);
+  const view=api.describeMotorState(s,1,1100);
+  expect(view.lifecycle).toBe('故障');
+  expect(view.connection).toBe('在线');
+  expect(view.health).toBe('故障：厂家 (0x0303)');
+  expect(view.vendorFaultCode).toBe(0x0303);
+  expect(view.active).toBe(false);
+  expect(view.canCommand).toBe(false);
+});
+it('healthy motor with stale feedback still reports 反馈超时', () => {
+  const s=state();
+  api.applyControlState(s.controlStates,message({control_states:[motor({
+    state_age_ms:2000,unified_fault_code:0,vendor_fault_code:0,
+  })]}),1000);
+  expect(api.describeMotorState(s,1,1100).connection).toBe('反馈超时');
+});
+it('offline faulted motor still reports 离线', () => {
+  const s=state();
+  api.applyControlState(s.controlStates,message({control_states:[motor({
+    online:false,unified_fault_code:2,vendor_fault_code:0x0303,
+  })]}),1000);
+  expect(api.describeMotorState(s,1,1100).connection).toBe('离线');
+});
+it('non-vendor fault omits hex code when vendor_fault_code is 0', () => {
+  const s=state();
+  api.applyControlState(s.controlStates,message({control_states:[motor({
+    unified_fault_code:1,vendor_fault_code:0,
+  })]}),1000);
+  expect(api.describeMotorState(s,1,1100).health).toBe('故障：协议');
+});

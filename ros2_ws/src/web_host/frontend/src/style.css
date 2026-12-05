@@ -2168,10 +2168,39 @@ details.card > .joint-filter[hidden] {
 }
 .inspector-dock .joint-slider-control {
   display: grid;
-  grid-template-columns: 44px 22px minmax(0, 1fr) 22px 44px;
+  grid-template-columns: 22px 42px 20px minmax(0, 1fr) 20px 42px 22px;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   width: 100%;
+}
+.inspector-dock .joint-capture,
+.joint-capture {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  font-size: 11px;
+  line-height: 1;
+}
+.joint-reset {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  font-size: 11px;
+  line-height: 1;
+}
+.joint-row.is-custom .joint-bound {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+.joint-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.joint-status-bar [hidden],
+.joint-reset[hidden] {
+  display: none !important;
 }
 .inspector-dock .joint-range {
   display: flex;

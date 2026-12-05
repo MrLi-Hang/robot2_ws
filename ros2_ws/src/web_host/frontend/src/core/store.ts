@@ -281,7 +281,7 @@ export function applyCommandStatus(snapshot: any): void {
     && optional(snapshot, 'gravity_model_error', value => typeof value === 'string')
     && optional(snapshot, 'gravity_eligible_joints', names)
     && optional(snapshot, 'gravity_skipped_joints', names)
-    && ['reason', 'reject'].every(key => optional(snapshot, key, value => typeof value === 'string'));
+    && ['reason', 'reject', 'clamp_notice'].every(key => optional(snapshot, key, value => typeof value === 'string'));
   store.commandStatus = valid ? { data: snapshot, last: Date.now() } : { data: null, last: 0 };
   markDirty(DIRTY.COMMAND);
 }
@@ -483,6 +483,8 @@ export async function loadModelTransmissions(name = MODEL) {
       policy_defaults: data.policy_defaults || {},
       disabled_groups: Array.isArray(data.disabled_groups) ? [...data.disabled_groups] : [],
       disabled_motor_ids: Array.isArray(data.disabled_motor_ids) ? [...data.disabled_motor_ids] : [],
+      gravity_excluded_groups: Array.isArray(data.gravity_excluded_groups) ? [...data.gravity_excluded_groups] : [],
+      gravity_excluded_motor_ids: Array.isArray(data.gravity_excluded_motor_ids) ? [...data.gravity_excluded_motor_ids] : [],
     };
     store.selectedGroup = selectedForModel(groups);
     jointMapSource.kind = data.hardware_ready === false ? 'topology' : 'api';

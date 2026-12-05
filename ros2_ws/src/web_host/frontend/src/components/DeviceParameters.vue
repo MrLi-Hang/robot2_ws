@@ -147,8 +147,11 @@ const motorItems = computed(() => {
         : availability.device === 10 ? '驱动板 · 完整回读'
           : availability.device ? '部分设备回读 · 未核对'
             : availability.record ? '固件记录 · 未核对' : '无有效参数';
-    const pillClass = view.fault || !view.online ? 'off' : view.active ? 'on' : 'mid';
-    const pillTitle = `${view.connection} · ${view.execution} · ${view.protocol}`;
+    const hasFault = Boolean(view.fault || view.vendorFaultCode);
+    const pillClass = hasFault || !view.online ? 'off' : view.active ? 'on' : 'mid';
+    const pillTitle = hasFault
+      ? `${view.connection} · ${view.health} · ${view.protocol}`
+      : `${view.connection} · ${view.execution} · ${view.protocol}`;
     const unprotected = pick.limit_protect === 0;
     const protectCell = Number.isFinite(pick.limit_protect)
       ? (pick.limit_protect === 1 ? '开启' : '关闭') : '未读取';
@@ -304,7 +307,7 @@ async function onApplyGlobalMitDefaults() {
         id="btnParamZeroAll"
         class="secondary compact"
         :disabled="!connected || Boolean(zeroAllError)"
-        :title="zeroAllError || `将全部 ${zeroTargets.eligible.length} 台在线电机的当前位置设为设备零点（仅全员失能态受理）`"
+        :title="zeroAllError || `将全部 ${zeroTargets.eligible.length} 台在线电机的当前位置设为设备零点（仅全员失能态受理）${zeroTargets.disabled.length ? `；已跳过 ${zeroTargets.disabled.length} 台配置禁用电机` : ''}`"
         @click="onZeroAll"
       >
         一键设零
@@ -313,7 +316,7 @@ async function onApplyGlobalMitDefaults() {
         id="btnGlobalMitDefaults"
         class="secondary compact"
         :disabled="!connected || Boolean(globalMitError)"
-        :title="globalMitError || `按型号一键下发默认量程并写入 Flash：58(45/100/20)、48(12/50/10)，共 ${globalTargets.eligible.length} 台在线 CERB 电机`"
+        :title="globalMitError || `按型号一键下发默认量程并写入 Flash：58(45/100/20)、48(12/50/10)，共 ${globalTargets.eligible.length} 台在线 CERB 电机${globalTargets.disabled.length ? `；已跳过 ${globalTargets.disabled.length} 台配置禁用电机` : ''}`"
         @click="onApplyGlobalMitDefaults"
       >
         一键下发默认量程

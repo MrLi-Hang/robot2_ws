@@ -155,3 +155,74 @@ it('submits and exits return mode via workbench_control parameters', async () =>
   const lastCall = mocks.callService.mock.calls.at(-1)!;
   expect(JSON.parse(lastCall[2].parameters[0].value.string_value).enabled).toBe(false);
 });
+
+it('allows presetting effort_gain before enabling and preserves it on enable', async () => {
+  const { s, model, api } = await fixture();
+  s.commandStatus.data.mode = 'stopped';
+  s.commandStatus.data.gravity_enabled = false;
+  s.commandStatus.data.effort_gain = 1.0;
+  s.commandStatus.data.active_controllers = [];
+
+  mocks.setGain.mockImplementation(async (g: number) => {
+    s.bench.gravity_feedforward.pending = 'gain';
+    setTimeout(() => {
+      s.commandStatus.last = Date.now();
+      s.commandStatus.data.effort_gain = g;
+      s.bench.gravity_feedforward.pending = null;
+      s.bench.gravity_feedforward_last = Date.now();
+    }, 30);
+  });
+  mocks.start.mockImplementation(async ({ effort_gain }: { effort_gain: number }) => {
+    s.bench.gravity_feedforward.pending = 'start';
+    setTimeout(() => {
+      s.commandStatus.last = Date.now();
+      s.commandStatus.data.gravity_enabled = true;
+      s.commandStatus.data.effort_gain = effort_gain;
+      s.bench.gravity_feedforward.pending = null;
+      s.bench.gravity_feedforward_last = Date.now();
+    }, 30);
+  });
+  mocks.stop.mockImplementation(async () => {
+    s.bench.gravity_feedforward.pending = 'stop';
+    setTimeout(() => {
+      s.commandStatus.last = Date.now();
+      s.commandStatus.data.gravity_enabled = false;
+      s.commandStatus.data.effort_gain = 0;
+      s.bench.gravity_feedforward.pending = null;
+      s.bench.gravity_feedforward_last = Date.now();
+    }, 30);
+  });
+
+  const preset = api.setGravityGain(0.4);
+  await vi.advanceTimersByTimeAsync(100);
+  await preset;
+  expect(mocks.setGain).toHaveBeenCalledWith(0.4);
+
+  const enablePreset = api.setGravityEnabled(true);
+  await vi.advanceTimersByTimeAsync(100);
+  await enablePreset;
+  expect(mocks.start).toHaveBeenLastCalledWith({ model, joint_map: '', effort_gain: 0.4 });
+
+  const disable = api.setGravityEnabled(false);
+  await vi.advanceTimersByTimeAsync(100);
+  await disable;
+
+  const presetZero = api.setGravityGain(0);
+  await vi.advanceTimersByTimeAsync(100);
+  await presetZero;
+  const enableZero = api.setGravityEnabled(true);
+  await vi.advanceTimersByTimeAsync(100);
+  await enableZero;
+  expect(mocks.start).toHaveBeenLastCalledWith({ model, joint_map: '', effort_gain: 0 });
+
+  const disableAgain = api.setGravityEnabled(false);
+  await vi.advanceTimersByTimeAsync(100);
+  await disableAgain;
+  const enableFallback = api.setGravityEnabled(true);
+  await vi.advanceTimersByTimeAsync(100);
+  await enableFallback;
+  expect(mocks.start).toHaveBeenLastCalledWith({ model, joint_map: '', effort_gain: 1 });
+
+  s.commandStatus.last = 1;
+  await expect(api.setGravityGain(0.4)).rejects.toThrow('主机重力配置未就绪');
+});

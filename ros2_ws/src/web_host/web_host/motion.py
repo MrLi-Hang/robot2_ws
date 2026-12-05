@@ -74,11 +74,6 @@ class MotionJobs:
             analysis['mapping'].update(source_root=known['torso'], source_to_robot=known['source_to_robot'])
             for target in analysis['mapping']['targets']:
                 target.update(source=pairs.get(target['target'], ''), reason='已有双臂部位对应，请核对')
-        elif known and known.get('mode') == 'shoulders12':
-            analysis['mapping'].update(source_to_robot=known['source_to_robot'])
-            for target in analysis['mapping']['targets']:
-                target.update(source=known['source'] if target['target'] == 'Joint_link2' else '',
-                              reason='已有肩关节部位对应，请核对')
         else:
             from ament_index_python.packages import get_package_share_directory
             import yaml
@@ -159,11 +154,8 @@ class MotionJobs:
 
     def create(self, request):
         from bvh_broadcaster.bvh import BvhClip
-        from ament_index_python.packages import get_package_share_directory
         import numpy as np
         import pinocchio as pin
-        import yaml
-        from .shoulder_retarget import ShoulderRetargeter
         if not isinstance(request, dict):
             raise ValueError('请提交 BVH 和 URDF 文件')
         if type(request.get('review_mapping', False)) is not bool:
@@ -235,17 +227,8 @@ class MotionJobs:
                         or np.any(model.velocityLimit <= 0)):
                     raise ValueError('当前流程支持有位置、速度限位的独立双臂单自由度关节')
                 sources = [j.name for j in clip.joints if not j.is_end]
-                template = yaml.safe_load((Path(get_package_share_directory('bvh_broadcaster')) /
-                                           'config/half_body_robot.yaml').read_text())
-                automatic = (all(name in sources for arm in template['arms'].values()
-                                 for name in arm['source']) and template['torso'] in sources
-                             and all(name in links for arm in template['arms'].values()
-                                     for name in arm['robot']))
-                if not automatic and ShoulderRetargeter.supports(model, clip):
-                    automatic = True
-                    template = {'mode': 'shoulders12',
-                                'source_to_robot': [[0, -1, 0], [1, 0, 0], [0, 0, 1]],
-                                'source': 'shoulder_r', 'joints': ['joint_link1', 'joint_link2']}
+                automatic = False
+                template = None
                 status = {'id': key, 'state': 'mapping', 'progress': 0,
                           'bvh_name': str(request.get('bvh_name', 'source.bvh'))[:160],
                           'urdf_name': str(request.get('urdf_name', 'robot.urdf'))[:160],
@@ -284,7 +267,6 @@ class MotionJobs:
 
     def start(self, key, mapping, remember=False):
         from bvh_broadcaster.retarget import ArmRetargeter
-        from .shoulder_retarget import ShoulderRetargeter
         with self.lock:
             job = self._job(key)
             if job['status']['state'] not in ('mapping', 'failed'):
@@ -307,9 +289,8 @@ class MotionJobs:
                 job['status']['confirmation_required'] = False
                 job['status']['mapping_saved'] = self._remember_mapping(job, mapping) if remember else False
             else:
-                retargeter = ShoulderRetargeter if mapping.get('mode') == 'shoulders12' else ArmRetargeter
-                solver = retargeter(job['directory'] / 'robot.urdf', mapping, job['clip'],
-                                    up_axis=job['up_axis'])
+                solver = ArmRetargeter(job['directory'] / 'robot.urdf', mapping, job['clip'],
+                                       up_axis=job['up_axis'])
             if self.cache is not None:
                 from .motion_cache import result_key
                 job['cache_key'] = result_key(job, mapping)

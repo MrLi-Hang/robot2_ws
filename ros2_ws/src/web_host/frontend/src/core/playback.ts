@@ -6,6 +6,7 @@ import { controlGroups, controlSessionError, rawCouplingError } from './joint_co
 import { controlTargetsError, describeMotorState, stopPolicyIntents } from './motor_state';
 import { isUnprotected } from './control_policy';
 import { buildBvhPlan, loadBvhMotion } from './bvh_playback';
+import { classifyJointRegion, selectActiveFollowJoints, type BodyRegion } from './live_robot_follow';
 
 function playbackReadinessError(ids: number[]): string {
   const blocked: string[] = [];
@@ -18,7 +19,7 @@ function playbackReadinessError(ids: number[]): string {
     if (store.controlStates?.seen) {
       const view = describeMotorState(store, id);
       const control = store.controlStates.byId.get(id);
-      if (!view.online || view.connection !== '在线' || view.fault
+      if (!view.online || view.connection !== '在线' || view.fault || view.vendorFaultCode
           || ![2, 3].includes(control?.control_lifecycle)) blocked.push(`m${id}(${view.connection} · ${view.lifecycle} · ${view.health})`);
       continue;
     }
@@ -81,6 +82,7 @@ const player = {
   raw: false,
   round: 0,
   loop: false,
+  speed: 1,
   durationMs: 0,
   sessionId: Date.now(),
   tidSeq: Math.floor(Math.random() * 0xfffffffe) + 1,
@@ -193,27 +195,53 @@ function motorJointMap(state: any): Map<number, string> {
   return map;
 }
 
-function buildJsonJointPlan(series: ReturnType<typeof loadSeries>, state: any) {
-  const planPoints = makePlan(series.steps, series.ids);
+function buildJsonJointPlan(
+  series: ReturnType<typeof loadSeries>,
+  state: any,
+  alignMs = ALIGN_MS,
+  speed = 1,
+  regions?: ReadonlySet<BodyRegion>,
+) {
+  if (!Number.isFinite(speed) || speed <= 0) throw new Error('播放速度必须为正数');
+  makePlan(series.steps, series.ids);
   const jointMap = motorJointMap(state);
-  const names = series.ids.map(id => jointMap.get(id));
-  if (names.some(name => !name)) throw new Error('缺少电机到关节的映射');
+  const resolvedNames = series.ids.map(id => jointMap.get(id));
+  if (resolvedNames.some(name => !name)) throw new Error('缺少电机到关节的映射');
+  const entries = series.ids.map((id, i) => ({ id, name: resolvedNames[i]! }))
+    .filter(entry => !regions || regions.has(classifyJointRegion(entry.name)));
+  if (!entries.length) throw new Error('该动作在当前所选播放部位中没有可播放关节');
+  const ids = entries.map(entry => entry.id);
+  const names = entries.map(entry => entry.name);
+  const requestedScale = 1 / speed;
+  const exactRequestedPermille = requestedScale * 1000;
+  const roundedRequestedPermille = Math.round(exactRequestedPermille);
+  const scalePermille = Math.abs(exactRequestedPermille - roundedRequestedPermille) < 1e-9 && roundedRequestedPermille >= 1
+    ? roundedRequestedPermille
+    : Math.max(1, Math.ceil(requestedScale * (1 + 1e-6) * 1000));
+  const timeScale = scalePermille / 1000;
   const t0 = series.steps[0]!.t;
   const points = series.steps.map((step, index) => {
-    const ms = ALIGN_MS + step.t - t0;
+    const ns = alignMs * 1e6 + (step.t - t0) * scalePermille * 1000;
+    if (!Number.isSafeInteger(ns) || ns > 0xffffffff * 1e6) {
+      throw new Error('动作调速后总时长超过 uint32 毫秒范围');
+    }
     return {
-      positions: series.ids.map(id => step.vals[id]![0]),
+      positions: ids.map(id => step.vals[id]![0]),
       velocities: series.interpolation === 'linear'
         ? []
-        : series.ids.map(id => (index === 0 ? 0 : step.vals[id]![1])),
-      time_from_start: { sec: Math.floor(ms / 1000), nanosec: (ms % 1000) * 1e6 },
+        : ids.map(id => (index === 0 ? 0 : step.vals[id]![1] / timeScale)),
+      time_from_start: { sec: Math.floor(ns / 1e9), nanosec: ns % 1e9 },
     };
   });
+  const lastNs = alignMs * 1e6 + (series.steps[series.steps.length - 1]!.t - t0) * scalePermille * 1000;
   return {
-    ids: series.ids,
-    names: names as string[],
+    ids,
+    names,
     points,
-    durationMs: planPoints[planPoints.length - 1]!.time_from_start_ms,
+    timeScale,
+    limitClamped: false,
+    totalJointCount: series.ids.length,
+    durationMs: Math.floor(lastNs / 1e6),
   };
 }
 
@@ -248,13 +276,25 @@ export function trajectoryWindowResult(state: any, tid: number, durationMs: numb
 }
 
 async function waitPlan(tid: number) {
-  const deadline = Date.now() + player.durationMs + TRAJ_STATE_TIMEOUT_PAD_MS;
-  while (Date.now() < deadline) {
+  const startedAt = Date.now();
+  let lastClampNotice = '';
+  while (true) {
     if (player.cancelRequested) return 'stopped';
     assertPlaybackSession();
     const state = store.traj.state;
-    const result = trajectoryWindowResult(state, tid, player.durationMs);
+    const hostTotalMs = state?.trajectory_id === tid && Number.isFinite(state.total_ms) ? state.total_ms : 0;
+    const effectiveDurationMs = Math.max(player.durationMs, hostTotalMs);
+    const clampNotice = String(store.commandStatus.data?.clamp_notice || '');
+    if (clampNotice && clampNotice !== lastClampNotice) {
+      lastClampNotice = clampNotice;
+      if (!player.detail.includes(clampNotice)) {
+        player.detail = `${player.detail} · ${clampNotice}`;
+        announce();
+      }
+    }
+    const result = trajectoryWindowResult(state, tid, effectiveDurationMs);
     if (result !== 'waiting') return result;
+    if (Date.now() >= startedAt + effectiveDurationMs + TRAJ_STATE_TIMEOUT_PAD_MS) break;
     await sleep(50);
   }
   return 'timeout';
@@ -262,7 +302,7 @@ async function waitPlan(tid: number) {
 
 export async function playAction(
   name: string,
-  options: { loop: boolean; returnToZero?: boolean } = { loop: false },
+  options: { loop: boolean; returnToZero?: boolean; speed?: number; regions?: ReadonlySet<BodyRegion> } = { loop: false },
 ): Promise<void> {
   if (player.phase === 'running') return;
   if (!isConnected()) {
@@ -280,10 +320,14 @@ export async function playAction(
   player.ids = [];
   player.name = name;
   player.loop = options.loop;
+  player.speed = options.speed ?? 1;
   player.planStarted = false;
   player.jointPlan = null;
   player.loading = new AbortController();
   try {
+    const speed = options.speed ?? 1;
+    if (!Number.isFinite(speed) || speed <= 0) throw new Error('播放速度必须为正数');
+    const alignMs = speed < 1 ? Math.round(ALIGN_MS / speed) : ALIGN_MS;
     player.detail = `读取 ${name}…`;
     announce();
     let ids: number[];
@@ -293,7 +337,7 @@ export async function playAction(
         signal: player.loading.signal, check: assertPlaybackSession,
         progress: detail => { player.detail = detail; announce(); },
       });
-      player.jointPlan = buildBvhPlan(motion, store, player.model, ALIGN_MS);
+      player.jointPlan = buildBvhPlan(motion, store, player.model, alignMs, speed, options.regions);
       ids = player.jointPlan.ids;
       player.raw = false;
       player.durationMs = player.jointPlan.durationMs;
@@ -309,7 +353,7 @@ export async function playAction(
       player.raw = series.interpolation === 'linear';
       const coupled = rawCouplingError(store, player.model, ids);
       if (coupled) throw new Error(coupled);
-      player.jointPlan = buildJsonJointPlan(series, store);
+      player.jointPlan = buildJsonJointPlan(series, store, alignMs, speed, options.regions);
       player.durationMs = player.jointPlan.durationMs;
     }
     const blocked = playbackReadinessError(ids);
@@ -335,8 +379,11 @@ export async function playAction(
       const tid = await sendPlan();
       player.detail = `${player.loop ? `第${player.round + 1}轮 · ` : ''}`
         + `JTC ${player.raw ? '原始线性' : '单调插值'}播放（含起点引导）· ${player.durationMs}ms`
-        + (player.jointPlan?.timeScale > 1
-          ? ` · 按速度限位降至 ${(100 / player.jointPlan.timeScale).toFixed(1)}%` : '');
+        + (player.jointPlan?.totalJointCount > player.jointPlan?.names?.length
+          ? ` · ${player.jointPlan.names.length}/${player.jointPlan.totalJointCount} 轴` : '')
+        + (player.jointPlan?.limitClamped
+          ? ` · 按速度限位降至 ${(100 / player.jointPlan.timeScale).toFixed(1)}%`
+          : player.speed !== 1 ? ` · ${player.speed}x` : '');
       announce();
       const verdict = await waitPlan(tid);
       if (verdict === 'stopped') throw new Error('已停止');
@@ -381,7 +428,7 @@ export async function playAction(
   }
 }
 
-export async function returnToZero(): Promise<void> {
+export async function returnToZero(options?: { regions?: ReadonlySet<BodyRegion> }): Promise<void> {
   if (player.phase === 'running') return;
   if (!isConnected()) {
     player.phase = 'error';
@@ -398,16 +445,28 @@ export async function returnToZero(): Promise<void> {
   player.ids = [];
   player.name = '回初始位';
   player.loop = false;
+  player.speed = 1;
   player.planStarted = false;
   player.jointPlan = null;
   player.loading = new AbortController();
   try {
     const sessionErr = controlSessionError(store, player.model);
     if (sessionErr) throw new Error(sessionErr);
-    const controlledNames: string[] = Array.isArray(store.transmissionStatus.data?.joint_names)
+    const allControlled: string[] = Array.isArray(store.transmissionStatus.data?.joint_names)
       ? [...store.transmissionStatus.data.joint_names]
       : [];
-    if (!controlledNames.length) throw new Error('尚未收到主机控制关节列表，无法回初始位');
+    if (!allControlled.length) throw new Error('尚未收到主机控制关节列表，无法回初始位');
+    let controlledNames = allControlled;
+    if (options?.regions) {
+      const controlledSet = new Set(allControlled);
+      const activeGroups = (controlGroups(store) || []).filter((group: any) =>
+        Array.isArray(group?.joints) && group.joints.length > 0
+        && group.joints.every((n: string) => controlledSet.has(n)),
+      );
+      const allowed = new Set(selectActiveFollowJoints(activeGroups, options.regions));
+      controlledNames = allControlled.filter(n => allowed.has(n));
+      if (!controlledNames.length) throw new Error('当前所选播放部位没有可回零的关节');
+    }
     const nameSet = new Set(controlledNames);
     const ids = [...new Set<number>(
       (controlGroups(store) || [])
@@ -483,6 +542,6 @@ export function stopAll(): boolean {
 }
 
 export function playbackSnapshot() {
-  const { phase, detail, error, name, loop } = player;
-  return { phase, detail, error, name, loop };
+  const { phase, detail, error, name, loop, speed } = player;
+  return { phase, detail, error, name, loop, speed };
 }

@@ -147,3 +147,32 @@ it('excludes disabled_groups / disabled_motor_ids from enable and idle disable t
   s.controlStates.byId.get(8).policy_enabled=true;
   expect(api.jointPolicyTargets(s,'arm',false,1100).map(t=>t.motor_id)).toEqual([2,8]);
 });
+
+it('keeps default high stiffness for gravity_excluded_motor_ids and coupled groups in springLimitPolicyTargets during gravity mode',()=>{
+  const s=state();
+  s.commandStatus={data:{model:'arm',mode:'gravity'}};
+  s.controlStates.byId.set(1,{motor_id:1,online:true,policy_enabled:true,unified_fault_code:0});
+  s.controlStates.byId.set(2,{motor_id:2,online:true,policy_enabled:true,unified_fault_code:0});
+  s.controlStates.byId.set(8,{motor_id:8,online:true,policy_enabled:true,unified_fault_code:0});
+  s.controlStates.byId.set(9,{motor_id:9,online:true,policy_enabled:true,unified_fault_code:0});
+  s.modelTransmissions.gravity_excluded_motor_ids=[1];
+  s.modelTransmissions.groups=[
+    {name:'direct_1',joints:['waist_yaw'],motors:[{id:1}],gravity_excluded:true},
+    {name:'direct_2',joints:['elbow'],motors:[{id:2}]},
+    {name:'wrist',joints:['pitch','roll'],motors:[{id:8},{id:9}]},
+  ];
+  s.modelTransmissions.policy_defaults={
+    1:{kp:60,kd:2},
+    2:{kp:30,kd:1},
+    8:{kp:40,kd:1.5},
+    9:{kp:40,kd:1.5},
+  };
+  s.transmissionStatus={data:{model:'arm',policy_defaults:s.modelTransmissions.policy_defaults},last:1000};
+  const targets=api.springLimitPolicyTargets(s,'arm',[1,2,8,9],1100);
+  expect(targets.map(t=>({id:t.motor_id,kp:t.kp,kd:t.kd}))).toEqual([
+    {id:1,kp:60,kd:2},
+    {id:2,kp:0,kd:0.3},
+    {id:8,kp:40,kd:1.5},
+    {id:9,kp:40,kd:1.5},
+  ]);
+});

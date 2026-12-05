@@ -35,7 +35,7 @@ test("BFF 模式支持控制租约申请/释放、全员软停与诊断录播面
           ros_stamp_ns: Date.now() * 1e6,
           source_hz: 10,
           age_ms: 2,
-          data: { model: "half_body_robot", joint_names: ["joint_link1"], mode: "idle", reason: "", reject: "", feedback_fresh: true, controllers_ready: true, active_controllers: [] },
+          data: { model: "full_body_robot", joint_names: ["joint_link1"], mode: "idle", reason: "", reject: "", feedback_fresh: true, controllers_ready: true, active_controllers: [] },
         }));
       } else if (msg.op === "heartbeat") {
         ws.send(JSON.stringify({
@@ -52,13 +52,13 @@ test("BFF 模式支持控制租约申请/释放、全员软停与诊断录播面
     const url = new URL(route.request().url());
     const method = route.request().method();
     if (url.pathname === "/api/runtime") {
-      return route.fulfill({ json: { control_mode: "bench", robot_model: "half_body_robot", transport: "bff", pin_required: false } });
+      return route.fulfill({ json: { control_mode: "bench", robot_model: "full_body_robot", transport: "bff", pin_required: false } });
     }
-    if (url.pathname === "/api/models") return route.fulfill({ json: { models: ["half_body_robot"] } });
+    if (url.pathname === "/api/models") return route.fulfill({ json: { models: ["full_body_robot"] } });
     if (url.pathname === "/api/model-transmissions") {
       return route.fulfill({
         json: {
-          model: "half_body_robot",
+          model: "full_body_robot",
           groups: [{ name: "g1", plugin: "SimpleTransmission", motors: [{ name: "m1", id: 1 }], joints: ["joint_link1"], direct_mapping: true }],
           direct_joints: { 1: "joint_link1" },
           policy_defaults: { 1: { kp: 30, kd: 1 } },
@@ -68,7 +68,7 @@ test("BFF 模式支持控制租约申请/释放、全员软停与诊断录播面
     if (url.pathname === "/api/motor-specs") return route.fulfill({ json: { motor_types: {} } });
     if (url.pathname === "/api/actions") return route.fulfill({ json: { actions: [] } });
     if (url.pathname === "/api/motion/sources/status") return route.fulfill({ json: { sources: [] } });
-    if (url.pathname === "/api/bench/options") return route.fulfill({ json: { ok: true, service: "/bench/options", result: { models: ["half_body_robot"] } } });
+    if (url.pathname === "/api/bench/options") return route.fulfill({ json: { ok: true, service: "/bench/options", result: { models: ["full_body_robot"] } } });
     if (url.pathname === "/api/bench/agent-status") return route.fulfill({ json: { ok: true, service: "/bench/agent_status", result: { running: false } } });
     if (url.pathname === "/api/bench/simulation/start" || url.pathname === "/api/control/parameters") {
       return route.fulfill({ json: { ok: true, service: url.pathname, result: {} } });
@@ -214,13 +214,13 @@ test("切换工作场景与检查器标签时不会叠加或错乱布局", async
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/runtime") {
-      return route.fulfill({ json: { control_mode: "bench", robot_model: "half_body_robot", transport: "bff", pin_required: false } });
+      return route.fulfill({ json: { control_mode: "bench", robot_model: "full_body_robot", transport: "bff", pin_required: false } });
     }
-    if (url.pathname === "/api/models") return route.fulfill({ json: { models: ["half_body_robot"] } });
+    if (url.pathname === "/api/models") return route.fulfill({ json: { models: ["full_body_robot"] } });
     if (url.pathname === "/api/model-transmissions") {
       return route.fulfill({
         json: {
-          model: "half_body_robot",
+          model: "full_body_robot",
           groups: [{ name: "g1", plugin: "SimpleTransmission", motors: [{ name: "m1", id: 1 }], joints: ["joint_link1"], direct_mapping: true }],
           direct_joints: { 1: "joint_link1" },
           policy_defaults: { 1: { kp: 30, kd: 1 } },

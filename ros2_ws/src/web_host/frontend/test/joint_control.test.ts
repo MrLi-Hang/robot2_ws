@@ -71,17 +71,17 @@ it('slider submits a position target without trajectory timing', () => {
   expect(message).not.toHaveProperty('points');
 });
 
-it('uses current host limits for both partners and ignores unconfirmed browser drafts', () => {
+it('uses current host limits for both partners, clamps out-of-range targets, and ignores unconfirmed drafts', () => {
   vi.stubGlobal('localStorage', {getItem: () => JSON.stringify({yaw: {lower: -1.5}})});
   const s = state();
-  expect(() => api.buildJointTarget(s, 'arm', {name:'yaw',velocity:2}, -1.2, 1100))
-    .toThrow(/超出.*限位/);
+  expect(api.buildJointTarget(s, 'arm', {name:'yaw',velocity:2}, -1.2, 1100)
+    .position).toEqual([-1]);
   s.transmissionStatus.data.joint_limits.yaw.lower = -1.5;
   expect(api.buildJointTarget(s, 'arm', {name:'yaw',velocity:2}, -1.2, 1100)
     .position).toEqual([-1.2]);
   s.transmissionStatus.data.joint_limits.pitch.upper = 0.5;
   expect(api.jointControlError(s, 'arm', 'yaw', 1100)).toBe('');
-  expect(()=>api.buildJointTarget(s,'arm',{name:'pitch'},.6,1100)).toThrow(/超出.*限位/);
+  expect(api.buildJointTarget(s,'arm',{name:'pitch'},.6,1100).position).toEqual([.5]);
 });
 
 it('requires host limit readback from the updated bridge', () => {

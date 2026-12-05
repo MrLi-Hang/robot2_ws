@@ -88,8 +88,12 @@ export const rad2deg = (r: number): number => r * 180 / Math.PI;
 
 export function lifecyclePill(lc: number | null | undefined, view: any = null): string {
   if (view) {
-    const cls = view.fault || !view.online ? 'off' : view.active ? 'on' : 'mid';
-    return `<span class="pill ${cls}" title="${view.connection} · ${view.execution} · ${view.protocol}">${view.lifecycle}</span>`;
+    const hasFault = Boolean(view.fault || view.vendorFaultCode);
+    const cls = hasFault || !view.online ? 'off' : view.active ? 'on' : 'mid';
+    const title = hasFault
+      ? `${view.connection} · ${view.health} · ${view.protocol}`
+      : `${view.connection} · ${view.execution} · ${view.protocol}`;
+    return `<span class="pill ${cls}" title="${title}">${view.lifecycle}</span>`;
   }
   if (lc === undefined || lc === null) return '--';
   const name = LIFECYCLE[lc] !== undefined ? LIFECYCLE[lc] : 'S' + lc;

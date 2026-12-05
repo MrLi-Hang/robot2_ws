@@ -1,7 +1,16 @@
 import { $ } from '../core/format';
 import { playAction, returnToZero, stopPlayback, loadSeries, playbackSnapshot } from '../core/playback';
 import { bvhModelText, bvhSelection } from '../core/bvh_playback';
-import { MODEL } from '../core/store';
+import { controlGroups } from '../core/joint_control';
+import {
+  classifyJointRegion,
+  REGION_LABELS,
+  REGION_PRESETS,
+  selectActiveFollowJoints,
+  type BodyRegion,
+  type RegionPresetId,
+} from '../core/live_robot_follow';
+import { store, MODEL } from '../core/store';
 import type { MountedPanel } from '../contracts';
 
 const PREVIEW_MAX_ROWS = 40;
@@ -95,6 +104,10 @@ export function mount(_root: HTMLElement | null, _ctx: any): MountedPanel {
     stop: $('btnActStop') as HTMLButtonElement,
     loop: $('actLoop') as HTMLInputElement,
     returnZero: document.getElementById('actReturnZero') as HTMLInputElement | null,
+    speed: document.getElementById('actSpeed') as HTMLSelectElement | null,
+    regionLabel: document.getElementById('actRegionLabel'),
+    regionPresets: document.getElementById('actRegionPresets'),
+    regionChips: document.getElementById('actRegionChips'),
     file: $('actFile') as HTMLInputElement,
     importButton: $('btnActImport') as HTMLButtonElement,
     zeroBtn: document.getElementById('btnActZero') as HTMLButtonElement | null,
@@ -103,8 +116,86 @@ export function mount(_root: HTMLElement | null, _ctx: any): MountedPanel {
   let bvhSources: string[] = [];
   let catalogKey: string | undefined;
   let catalogRequest: AbortController | undefined;
+  let selectedRegions = new Set<BodyRegion>([
+    'left_arm', 'right_arm', 'waist_hips', 'left_leg', 'right_leg', 'other',
+  ]);
+  let renderedRegionKey = '';
   local.stop.textContent = '取消轨迹';
   local.stop.title = 'JTC cancel 并保持位置；全部软停请使用停止控件';
+
+  function regionState() {
+    const controlledNames: string[] = Array.isArray(store.transmissionStatus?.data?.joint_names)
+      ? store.transmissionStatus.data.joint_names
+      : [];
+    const fallbackNames: string[] = (store.modelTransmissions?.groups || [])
+      .flatMap((g: any) => Array.isArray(g?.joints) ? g.joints : []);
+    const basisNames = controlledNames.length ? controlledNames : fallbackNames;
+    const present = new Set(basisNames.map(classifyJointRegion));
+    const ordered: BodyRegion[] = ['left_arm', 'right_arm', 'waist_hips', 'left_leg', 'right_leg', 'other'];
+    const available = ordered.filter(r => r !== 'other' || present.has('other'));
+    const controlledSet = new Set(basisNames);
+    const groups = (controlGroups(store) || store.modelTransmissions?.groups || [])
+      .filter((g: any) => Array.isArray(g?.joints) && g.joints.length > 0
+        && g.joints.every((n: string) => controlledSet.has(n)));
+    const activeJoints = selectActiveFollowJoints(groups, selectedRegions);
+    return { available, total: basisNames.length, activeCount: activeJoints.length };
+  }
+
+  function isPresetActive(presetId: RegionPresetId, available: BodyRegion[]): boolean {
+    const preset = REGION_PRESETS.find(p => p.id === presetId);
+    if (!preset) return false;
+    const target = preset.regions.filter(r => available.includes(r));
+    const visibleSelected = available.filter(r => selectedRegions.has(r));
+    return target.length > 0 && target.length === visibleSelected.length
+      && target.every(r => selectedRegions.has(r));
+  }
+
+  function renderRegions(running: boolean) {
+    if (!local.regionLabel || !local.regionPresets || !local.regionChips) return;
+    const { available, total, activeCount } = regionState();
+    const labelText = `播放部位（${activeCount} / ${total} 轴）`;
+    if (local.regionLabel.textContent !== labelText) local.regionLabel.textContent = labelText;
+
+    if (local.regionPresets.childElementCount === 0) {
+      for (const preset of REGION_PRESETS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'act-chip';
+        if (btn.dataset) btn.dataset.preset = preset.id;
+        else btn.setAttribute?.('data-preset', preset.id);
+        btn.textContent = preset.label;
+        local.regionPresets.append(btn);
+      }
+    }
+
+    const regionKey = available.join(',');
+    if (regionKey !== renderedRegionKey) {
+      renderedRegionKey = regionKey;
+      local.regionChips.replaceChildren?.();
+      for (const region of available) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'act-chip';
+        if (btn.dataset) btn.dataset.region = region;
+        else btn.setAttribute?.('data-region', region);
+        btn.textContent = REGION_LABELS[region];
+        local.regionChips.append(btn);
+      }
+    }
+
+    for (const btn of local.regionPresets.querySelectorAll?.<HTMLButtonElement>('button[data-preset]') || []) {
+      const presetId = btn.dataset.preset as RegionPresetId;
+      btn.classList.toggle('active', isPresetActive(presetId, available));
+      btn.disabled = running;
+    }
+    for (const btn of local.regionChips.querySelectorAll?.<HTMLButtonElement>('button[data-region]') || []) {
+      const region = btn.dataset.region as BodyRegion;
+      const active = selectedRegions.has(region);
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+      btn.disabled = running;
+    }
+  }
 
   function setResult(text: string, kind = '') {
     local.result.textContent = text;
@@ -277,6 +368,34 @@ export function mount(_root: HTMLElement | null, _ctx: any): MountedPanel {
     await refreshActions();
   }
 
+  local.regionPresets?.addEventListener('click', (event) => {
+    const btn = (event.target as Element).closest<HTMLButtonElement>('button[data-preset]');
+    if (!btn) return;
+    const preset = REGION_PRESETS.find(p => p.id === btn.dataset.preset);
+    if (!preset) return;
+    const { available } = regionState();
+    const next = new Set<BodyRegion>(preset.regions.filter(r => available.includes(r)));
+    if (!next.size) return;
+    selectedRegions = next;
+    renderRegions(playbackSnapshot().phase === 'running');
+  });
+  local.regionChips?.addEventListener('click', (event) => {
+    const btn = (event.target as Element).closest<HTMLButtonElement>('button[data-region]');
+    if (!btn) return;
+    const region = btn.dataset.region as BodyRegion;
+    const { available } = regionState();
+    const next = new Set(selectedRegions);
+    if (next.has(region)) {
+      const visibleRemaining = available.filter(r => r !== region && next.has(r));
+      if (!visibleRemaining.length) return;
+      next.delete(region);
+    } else {
+      next.add(region);
+    }
+    selectedRegions = next;
+    renderRegions(playbackSnapshot().phase === 'running');
+  });
+
   local.list.addEventListener('click', (event) => {
     const target = event.target as Element;
     const play = target.closest<HTMLElement>('button[data-action="play"]');
@@ -284,6 +403,8 @@ export function mount(_root: HTMLElement | null, _ctx: any): MountedPanel {
       void playAction(play.dataset.name!, {
         loop: local.loop.checked,
         returnToZero: Boolean(local.returnZero?.checked),
+        speed: Number(local.speed?.value || 1),
+        regions: new Set(selectedRegions),
       });
       return;
     }
@@ -292,7 +413,7 @@ export function mount(_root: HTMLElement | null, _ctx: any): MountedPanel {
   });
   local.stop.addEventListener('click', stopPlayback);
   local.zeroBtn?.addEventListener('click', () => {
-    void returnToZero();
+    void returnToZero({ regions: new Set(selectedRegions) });
   });
   local.importButton.addEventListener('click', () => { void onImport(); });
 
@@ -308,8 +429,10 @@ export function mount(_root: HTMLElement | null, _ctx: any): MountedPanel {
     const running = player.phase === 'running';
     local.stop.disabled = !(running || player.phase === 'done');
     if (local.zeroBtn) local.zeroBtn.disabled = running;
+    if (local.speed) local.speed.disabled = running;
+    renderRegions(running);
     local.summary.textContent = running || player.phase === 'done'
-      ? `${player.name}${player.loop ? ' · 循环' : ''}`
+      ? `${player.name}${player.speed !== 1 ? ` · ${player.speed}x` : ''}${player.loop ? ' · 循环' : ''}`
       : player.phase === 'error' ? '错误' : `${bvhSources.length} BVH · ${actions.length} JSON`;
     const hintText = '播放：请先在「关节」栏使能电机（动作库不下发策略与增益）'
       + ' → 就绪检查 → 已保存的 BVH 关节轨迹 / JSON 按文件插值 → JTC 播放（含起点引导，末点验收）；取消保持位置，全部软停请使用停止控件；点 JSON 文件名展开内容';

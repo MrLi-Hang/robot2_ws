@@ -115,9 +115,33 @@ export function releaseHold(): boolean {
 }
 
 let busy = false;
-export async function setGravityEnabled(enabled: boolean, effortGain = 1): Promise<void> {
+let explicitZeroPreset: { generation: number; model: string; identity: string } | null = null;
+
+function resolveStartEffortGain(
+  view: ReturnType<typeof describeGravityControl>,
+  generation: number,
+  model: string,
+  identity: string,
+  requested?: number,
+): number {
+  if (requested !== undefined) return requested;
+  if (view.effortGain !== null && view.effortGain > 0 && view.effortGain <= MAX_GRAVITY_GAIN) {
+    return view.effortGain;
+  }
+  if (
+    view.effortGain === 0
+    && explicitZeroPreset?.generation === generation
+    && explicitZeroPreset.model === model
+    && explicitZeroPreset.identity === identity
+  ) {
+    return 0;
+  }
+  return 1;
+}
+
+export async function setGravityEnabled(enabled: boolean, effortGain?: number): Promise<void> {
   if (typeof enabled !== 'boolean') throw new Error('重力补偿开关必须为布尔值');
-  if (!Number.isFinite(effortGain) || effortGain < 0 || effortGain > MAX_GRAVITY_GAIN) {
+  if (effortGain !== undefined && (!Number.isFinite(effortGain) || effortGain < 0 || effortGain > MAX_GRAVITY_GAIN)) {
     throw new Error(`重力补偿比例必须在 [0, ${MAX_GRAVITY_GAIN}] 范围内`);
   }
   const view = describeGravityControl(store, MODEL);
@@ -126,12 +150,15 @@ export async function setGravityEnabled(enabled: boolean, effortGain = 1): Promi
   if (view.enabled === null || (enabled && view.blocked)) throw new Error(view.blocked || '主机重力配置未就绪');
   const model = MODEL, generation = getConnectionGeneration();
   const identity = JSON.stringify(store.commandStatus.data.joint_names);
-  const targetGain = enabled ? effortGain : 0;
+  const targetGain = enabled ? resolveStartEffortGain(view, generation, model, identity, effortGain) : 0;
   const started = Date.now();
   busy = true;
   try {
     if (enabled) await startGravityFeedforward({ model, joint_map: '', effort_gain: targetGain });
-    else await stopGravityFeedforward();
+    else {
+      explicitZeroPreset = null;
+      await stopGravityFeedforward();
+    }
     while (Date.now() - started < 4000) {
       const report = store.commandStatus, manager = store.bench.gravity_feedforward;
       if (!store.conn.connected || generation !== getConnectionGeneration() || MODEL !== model
@@ -143,7 +170,10 @@ export async function setGravityEnabled(enabled: boolean, effortGain = 1): Promi
       if (manager?.fresh && !manager.pending && store.bench.gravity_feedforward_last > started
           && Date.now() - store.bench.gravity_feedforward_last <= 2500 && manager.config?.model === model
           && report.last > started && current.enabled === enabled
-          && Math.abs(Number(report.data.effort_gain) - targetGain) < 1e-6) return;
+          && Math.abs(Number(report.data.effort_gain) - targetGain) < 1e-6) {
+        if (enabled) explicitZeroPreset = null;
+        return;
+      }
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     throw new Error('等待主机确认重力补偿超时，请核对主机状态');
@@ -157,7 +187,7 @@ export async function setGravityGain(gain: number): Promise<void> {
   const view = describeGravityControl(store, MODEL);
   if (busy || view.pending) throw new Error('重力补偿请求尚未完成');
   if (!store.conn.connected || store.runtimeMode !== 'bench') throw new Error('未连接或当前页面只读');
-  if (view.enabled !== true) throw new Error('请先开启重力补偿');
+  if (view.enabled === null) throw new Error('主机重力配置未就绪');
   const model = MODEL, generation = getConnectionGeneration();
   const identity = JSON.stringify(store.commandStatus.data.joint_names);
   const started = Date.now();
@@ -172,7 +202,10 @@ export async function setGravityGain(gain: number): Promise<void> {
       }
       if (manager?.gain_error || manager?.error) throw new Error(manager.gain_error || manager.error);
       if (manager?.fresh && !manager.pending && store.bench.gravity_feedforward_last > started
-          && report.last > started && Math.abs(Number(report.data.effort_gain) - gain) < 1e-6) return;
+          && report.last > started && Math.abs(Number(report.data.effort_gain) - gain) < 1e-6) {
+        explicitZeroPreset = gain === 0 ? { generation, model, identity } : null;
+        return;
+      }
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     throw new Error('等待主机确认重力比例超时，请核对主机状态');
@@ -232,7 +265,7 @@ export async function applyReturnMode(config: ReturnModeConfig): Promise<void> {
   }
   const view = describeGravityControl(store, MODEL);
   if (config.enabled && view.enabled === false) {
-    await setGravityEnabled(true, view.effortGain && view.effortGain > 0 ? view.effortGain : 1);
+    await setGravityEnabled(true);
   }
   const service = store.transmissionStatus?.data?.control_service || '/workbench_control/set_parameters_atomically';
   const reply = await callService(service, 'rcl_interfaces/srv/SetParametersAtomically', {

@@ -759,9 +759,13 @@ class RosGatewayThread:
                 p.velocities = [float(v) for v in pt.get('velocities', [])]
                 p.accelerations = [float(v) for v in pt.get('accelerations', [])]
                 p.effort = [float(v) for v in pt.get('effort', [])]
-                ms = max(0, int(pt.get('time_from_start_ms', 0)))
-                p.time_from_start.sec = ms // 1000
-                p.time_from_start.nanosec = (ms % 1000) * 1_000_000
+                raw_ns = pt.get('time_from_start_ns')
+                if raw_ns is not None:
+                    ns = max(0, int(raw_ns))
+                else:
+                    ns = max(0, int(pt.get('time_from_start_ms', 0))) * 1_000_000
+                p.time_from_start.sec = ns // 1_000_000_000
+                p.time_from_start.nanosec = ns % 1_000_000_000
                 built.append(p)
             msg.points = built
             if built:
@@ -976,7 +980,7 @@ class RosGatewayThread:
                         'can_bridge_msgs/msg/MotorSystemState',
                         _motor_state_to_dict,
                     ),
-                    10, callback_group=cb_group,
+                    sensor_qos, callback_group=cb_group,
                 )
                 node.create_subscription(
                     MotorEvent, '/motor/events',

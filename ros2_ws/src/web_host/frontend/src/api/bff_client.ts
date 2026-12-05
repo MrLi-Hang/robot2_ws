@@ -208,6 +208,7 @@ export class BffClient {
       effort?: number[];
       time_from_start?: { sec?: number; nanosec?: number };
       time_from_start_ms?: number;
+      time_from_start_ns?: number;
     }[];
     stamp_ns?: number | null;
     frame_id?: string;
@@ -217,18 +218,22 @@ export class BffClient {
     };
   }): Promise<PublishAck> {
     const points = (payload.points || []).map((pt) => {
-      const ms = typeof pt.time_from_start_ms === "number"
-        ? pt.time_from_start_ms
-        : Math.max(0, Math.round(
-          (Number(pt.time_from_start?.sec || 0) * 1000)
-          + (Number(pt.time_from_start?.nanosec || 0) / 1e6),
-        ));
+      const ns = typeof pt.time_from_start_ns === "number"
+        ? Math.max(0, Math.round(pt.time_from_start_ns))
+        : typeof pt.time_from_start_ms === "number"
+          ? Math.max(0, Math.round(pt.time_from_start_ms) * 1_000_000)
+          : Math.max(0, Math.round(
+            (Number(pt.time_from_start?.sec || 0) * 1_000_000_000)
+            + Number(pt.time_from_start?.nanosec || 0),
+          ));
+      const ms = Math.round(ns / 1e6);
       return {
         positions: pt.positions || [],
         velocities: pt.velocities || [],
         accelerations: pt.accelerations || [],
         effort: pt.effort || [],
         time_from_start_ms: ms,
+        time_from_start_ns: ns,
       };
     });
     return this.requestJson<PublishAck>("/api/control/trajectory", {

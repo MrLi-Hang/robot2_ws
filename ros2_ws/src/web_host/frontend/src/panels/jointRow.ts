@@ -1,16 +1,23 @@
 import { store, MODEL, selectGroups, selectJoint } from '../core/store';
 import { fmt, ageText } from '../core/format';
-import { getJointLimits, saveJointLimits } from '../core/joint_limits';
+import {
+  getConfiguredJointLimits,
+  getJointLimits,
+  isJointLimitCustomized,
+  saveJointLimits,
+} from '../core/joint_limits';
 import { createLatestTargetSender } from '../core/joint_control';
 
 export const STALE_MS = 1500;
 
 export function createJointRow(
   joint: any,
-  { send, sendError, syncLimits, simulationBounds, commandContext, displayDeg = () => false }: {
+  { send, sendError, syncLimits, resetJointLimit, limitEditError, simulationBounds, commandContext, displayDeg = () => false }: {
     send: (joint: any, value: number) => string;
     sendError: (name: string) => string;
     syncLimits: (joint: any, side: 'lower' | 'upper', value: number) => Promise<string>;
+    resetJointLimit?: (joint: any) => Promise<string>;
+    limitEditError?: (name?: string) => string;
     simulationBounds: (name: string) => any;
     commandContext: () => string;
     displayDeg?: () => boolean;
@@ -29,16 +36,19 @@ export function createJointRow(
   element.innerHTML = '<div class="joint-row-head">'
     + '<span class="jdot"></span><span class="jid"></span>'
     + '<span class="jpos"></span><span class="jstate"></span>'
+    + '<button type="button" class="tiny-btn secondary joint-reset" data-reset-limit hidden title="恢复该关节默认限位" aria-label="恢复默认限位">↺</button>'
     + '<span class="joint-message info-badge" tabindex="0" hidden>!</span>'
     + '</div>'
     + '<span class="joint-slider-control">'
+    + '<button type="button" class="tiny-btn secondary joint-capture" data-capture="lower">⇤</button>'
     + '<button type="button" class="joint-bound" data-bound="lower"></button>'
     + '<input type="number" step="any" class="joint-bound-editor" data-bound-editor="lower" hidden>'
     + '<button type="button" class="tiny-btn secondary joint-nudge" data-nudge="-1" aria-label="微调减小">−</button>'
     + '<span class="joint-range"><input type="range" step="0.001"><span class="joint-target-value"></span></span>'
     + '<button type="button" class="tiny-btn secondary joint-nudge" data-nudge="1" aria-label="微调增大">+</button>'
     + '<button type="button" class="joint-bound" data-bound="upper"></button>'
-    + '<input type="number" step="any" class="joint-bound-editor" data-bound-editor="upper" hidden></span>';
+    + '<input type="number" step="any" class="joint-bound-editor" data-bound-editor="upper" hidden>'
+    + '<button type="button" class="tiny-btn secondary joint-capture" data-capture="upper">⇥</button></span>';
   element.querySelector('.jid')!.textContent = joint.name;
   const slider = element.querySelector<HTMLInputElement>('input[type="range"]')!;
   slider.setAttribute('aria-label', `${joint.name} 目标 ${unitLabel()}`);
@@ -93,14 +103,16 @@ export function createJointRow(
   for (const side of ['lower', 'upper'] as const) {
     const button = element.querySelector<HTMLButtonElement>(`[data-bound="${side}"]`)!;
     const editor = element.querySelector<HTMLInputElement>(`[data-bound-editor="${side}"]`)!;
+    const capture = element.querySelector<HTMLButtonElement>(`[data-capture="${side}"]`)!;
     const label = `${joint.name} ${side === 'lower' ? '下限' : '上限'} ${unitLabel()}`;
     button.setAttribute('aria-label', label);
     editor.setAttribute('aria-label', `编辑 ${label}`);
+    capture.setAttribute('aria-label', `将当前位置设为 ${joint.name} ${side === 'lower' ? '下限' : '上限'}`);
     button.title = '单击编辑软限位；Enter 或离开输入框保存，Esc 取消；仅约束后续目标';
     const begin = () => {
       if (button.disabled || editing || saving) return;
       editing = side; editError = ''; draft = null; result = ''; sender.cancel(); select();
-      const bounds = getJointLimits(store, model, joint);
+      const bounds = getConfiguredJointLimits(store, model, joint);
       editor.value = bounds[side] === null ? '' : String(bounds[side]);
       button.hidden = true; editor.hidden = false; editor.focus(); editor.select();
     };
@@ -112,7 +124,7 @@ export function createJointRow(
         saving = true; editor.disabled = true; sender.cancel();
         const confirmation = await syncLimits(joint, side, Number(editor.value));
         if (disposed || model !== MODEL) return;
-        const bounds = getJointLimits(store, model, joint);
+        const bounds = getConfiguredJointLimits(store, model, joint);
         close(); editError = ''; result = confirmation;
         try { saveJointLimits(model, joint, bounds); } catch (error: any) {
           editError = `主机限位已生效，本地记录未保存：${error.message}`;
@@ -124,6 +136,35 @@ export function createJointRow(
         if (!disposed) render();
       }
     };
+    capture.addEventListener('click', async () => {
+      if (disposed || model !== MODEL || saving || capture.disabled) return;
+      const reading = store.jointStates.byName[joint.name];
+      const age = reading ? Date.now() - reading.at : Infinity;
+      if (!reading || !Number.isFinite(reading.position) || age >= STALE_MS) {
+        editError = '等待新鲜关节反馈后可设为限位';
+        render();
+        return;
+      }
+      try {
+        saving = true;
+        editError = '';
+        result = '';
+        sender.cancel();
+        select();
+        await syncLimits(joint, side, reading.position);
+        if (disposed || model !== MODEL) return;
+        const bounds = getConfiguredJointLimits(store, model, joint);
+        result = `已将当前位置 ${formatVal(reading.position, 3)} ${unitLabel()} 设为${side === 'lower' ? '下限' : '上限'}（已保存）`;
+        try { saveJointLimits(model, joint, bounds); } catch (error: any) {
+          editError = `主机限位已生效，本地记录未保存：${error.message}`;
+        }
+      } catch (error: any) {
+        if (!disposed && model === MODEL) editError = String(error.message || error);
+      } finally {
+        saving = false;
+        if (!disposed) render();
+      }
+    });
     button.addEventListener('click', begin);
     button.addEventListener('keydown', event => {
       if (event.key === 'Enter' || event.key === 'F2') { event.preventDefault(); begin(); }
@@ -134,6 +175,24 @@ export function createJointRow(
       if (event.key === 'Escape') { event.preventDefault(); close(); editError = ''; render(); }
     });
   }
+
+  const resetBtn = element.querySelector<HTMLButtonElement>('[data-reset-limit]')!;
+  resetBtn.addEventListener('click', async () => {
+    if (disposed || model !== MODEL || saving || resetBtn.disabled || !resetJointLimit) return;
+    try {
+      saving = true;
+      editError = '';
+      result = '';
+      sender.cancel();
+      select();
+      result = await resetJointLimit(joint);
+    } catch (error: any) {
+      if (!disposed && model === MODEL) editError = String(error.message || error);
+    } finally {
+      saving = false;
+      if (!disposed) render();
+    }
+  });
 
   function render(now = Date.now()) {
     const reading = store.jointStates.byName[joint.name];
@@ -161,17 +220,34 @@ export function createJointRow(
       if (!keepDraft) { sender.cancel(); draft = null; result = ''; }
     }
     const available = bounds.lower !== null && bounds.upper !== null && !bounds.error;
+    const customized = !sim && isJointLimitCustomized(store, model, joint.name);
+    element.classList.toggle('is-custom', customized);
+    const editBlocked = sim ? '仿真模式不支持自定义限位' : (saving ? '正在同步关节限位…' : (limitEditError?.(joint.name) || ''));
+    const feedbackFresh = Boolean(reading && Number.isFinite(reading.position) && age < STALE_MS);
+    const captureBlocked = editBlocked || (!feedbackFresh ? '等待新鲜关节反馈后可设为限位' : '');
+    const configuredBounds = sim ? bounds : getConfiguredJointLimits(store, model, joint);
     for (const side of ['lower', 'upper'] as const) {
       const button = element.querySelector<HTMLButtonElement>(`[data-bound="${side}"]`)!;
-      button.textContent = bounds[side] === null ? (sim || dynamic ? '—' : '设置') : formatVal(bounds[side], 3);
-      button.disabled = Boolean(sim) || dynamic;
-      button.title = dynamic ? '当前姿态下的耦合动态限位' : sim ? '当前 MuJoCo 模型的仿真范围' : '单击编辑软限位';
-      if ((sim || dynamic) && editing === side) {
+      const capture = element.querySelector<HTMLButtonElement>(`[data-capture="${side}"]`)!;
+      const shownValue = bounds[side] ?? configuredBounds[side];
+      button.textContent = shownValue === null ? (sim || dynamic ? '—' : '设置') : formatVal(shownValue, 3);
+      button.disabled = Boolean(sim);
+      button.title = sim
+        ? '当前 MuJoCo 模型的仿真范围'
+        : dynamic
+          ? '单击编辑软限位（与耦合碰撞范围取交集）'
+          : '单击编辑软限位';
+      capture.disabled = Boolean(captureBlocked);
+      capture.title = captureBlocked
+        || `点击将当前位置 (${formatVal(reading!.position, 3)} ${unitLabel()}) 设为${side === 'lower' ? '下限' : '上限'}`;
+      if (sim && editing === side) {
         editing = null;
         button.hidden = false;
         element.querySelector<HTMLInputElement>(`[data-bound-editor="${side}"]`)!.hidden = true;
       }
     }
+    resetBtn.hidden = !customized;
+    resetBtn.disabled = Boolean(editBlocked);
     const blocked = (saving ? '正在同步关节限位…' : '') || bounds.error
       || (sim || available ? sendError(joint.name) : '单击左右端设置软限位');
     slider.disabled = Boolean(blocked);
@@ -192,13 +268,15 @@ export function createJointRow(
     target.textContent = `目标 ${Number.isFinite(draft) ? formatVal(draft!, 3) : '--'} ${unitLabel()}`;
     const rejection = !sim && selected && store.commandStatus.data?.model === model
       ? store.commandStatus.data.reject : '';
+    const hostClamp = !sim && selected && store.commandStatus.data?.model === model
+      ? String(store.commandStatus.data.clamp_notice || '') : '';
     const msgText = editError || (rejection ? `主机拒绝：${rejection}` : '') || result
-      || bounds.error || (selected ? blocked : '');
+      || hostClamp || bounds.error || (selected ? blocked : '');
     const msgEl = message as HTMLElement;
     msgEl.hidden = !msgText;
     msgEl.title = msgText;
     msgEl.setAttribute('aria-label', msgText);
-    msgEl.classList.toggle('warn', Boolean(editError || rejection || (!result && blocked)));
+    msgEl.classList.toggle('warn', Boolean(editError || rejection || (!result && !hostClamp && blocked)));
   }
 
   return {

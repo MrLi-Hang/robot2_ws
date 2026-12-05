@@ -14,7 +14,7 @@ export function isUnprotected(id: number): boolean {
   return Number.isFinite(protect) && protect === 0;
 }
 
-function disabledMotorIds(state: any, model: string): Set<number> {
+export function disabledMotorIds(state: any, model: string): Set<number> {
   const out = new Set<number>();
   if (state.modelTransmissions?.model === model) {
     for (const id of state.modelTransmissions.disabled_motor_ids || []) {
@@ -34,6 +34,40 @@ function disabledMotorIds(state: any, model: string): Set<number> {
     for (const id of runtime.disabled_motor_ids || []) {
       const n = Number(id);
       if (Number.isInteger(n)) out.add(n);
+    }
+  }
+  return out;
+}
+
+function gravityExcludedMotorIds(state: any, model: string): Set<number> {
+  const out = new Set<number>();
+  if (state.modelTransmissions?.model === model) {
+    for (const id of state.modelTransmissions.gravity_excluded_motor_ids || []) {
+      const n = Number(id);
+      if (Number.isInteger(n)) out.add(n);
+    }
+    for (const group of state.modelTransmissions.groups || []) {
+      const excluded = group?.gravity_excluded === true
+        || (Array.isArray(group?.joints) && group.joints.length > 1)
+        || (Array.isArray(group?.motors) && group.motors.length > 1);
+      if (!excluded) continue;
+      for (const motor of group.motors || []) {
+        const n = Number(motor?.id);
+        if (Number.isInteger(n)) out.add(n);
+      }
+    }
+  }
+  const runtime = state.transmissionStatus?.data;
+  if (runtime?.model === model) {
+    for (const group of runtime.control_groups || []) {
+      const excluded = group?.gravity_excluded === true
+        || (Array.isArray(group?.joints) && group.joints.length > 1)
+        || (Array.isArray(group?.motors) && group.motors.length > 1);
+      if (!excluded) continue;
+      for (const motor of group.motors || []) {
+        const n = Number(motor?.id);
+        if (Number.isInteger(n)) out.add(n);
+      }
     }
   }
   return out;
@@ -116,6 +150,7 @@ export function springLimitPolicyTargets(
 ) {
   if (!state.conn.connected || !motorIds.length) return [];
   const disabledIds = disabledMotorIds(state, model);
+  const excludedIds = gravityExcludedMotorIds(state, model);
   const isGravity = state.commandStatus?.data?.mode === 'gravity';
   const out: any[] = [];
   for (const id of [...new Set(motorIds)].sort((a, b) => a - b)) {
@@ -124,11 +159,12 @@ export function springLimitPolicyTargets(
     if (!view.online || view.fault || view.policyEnabled !== true) continue;
     const gains = resolvePolicyGains(state, model, id);
     if (![gains?.kp, gains?.kd].every((v: any) => Number.isFinite(v) && v >= 0)) continue;
+    const useGravityGains = isGravity && !excludedIds.has(id);
     out.push({
       motor_id: id,
       enabled: true,
-      kp: isGravity ? 0 : gains.kp,
-      kd: isGravity ? gains.kd * 0.3 : gains.kd,
+      kp: useGravityGains ? 0 : gains.kp,
+      kd: useGravityGains ? gains.kd * 0.3 : gains.kd,
       confirm_unprotected: isUnprotected(id),
       max_spring_torque_nm: readSpringCap(state, id),
     });

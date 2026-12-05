@@ -63,6 +63,16 @@ def model_transmissions(model, root=None):
         str(g) for g in (hardware.get("disabled_groups") or [])
         if isinstance(g, str) and g
     }
+    raw_excluded = hardware.get("gravity_excluded_motor_ids")
+    if raw_excluded is None:
+        raw_excluded = []
+    if not isinstance(raw_excluded, list):
+        raise ValueError("gravity_excluded_motor_ids 必须是电机 ID 数组")
+    gravity_excluded_ids = set()
+    for item in raw_excluded:
+        if type(item) is not int or not 1 <= item <= 64:
+            raise ValueError(f"gravity_excluded_motor_ids 包含无效电机 ID: {item!r}")
+        gravity_excluded_ids.add(item)
     policy_defaults = {}
     for name, motor in hardware.get("motors", {}).items():
         command = motor.get("command", {})
@@ -84,6 +94,9 @@ def model_transmissions(model, root=None):
         }
         if str(group.name) in disabled_groups:
             entry["disabled"] = True
+        if (len(motors) > 1 or len(entry["joints"]) > 1
+                or any(m["id"] in gravity_excluded_ids for m in motors)):
+            entry["gravity_excluded"] = True
         encoded.append(entry)
     direct = {}
     for group in encoded:
@@ -109,12 +122,23 @@ def model_transmissions(model, root=None):
         if group["name"] in disabled_groups
         for motor in group["motors"]
     })
+    gravity_excluded_groups = [
+        group["name"] for group in encoded if group.get("gravity_excluded")
+    ]
+    gravity_excluded_motor_ids = sorted({
+        int(motor["id"])
+        for group in encoded
+        if group.get("gravity_excluded")
+        for motor in group["motors"]
+    })
     return {
         "model": model,
         "driver_file": str(driver_file),
         "policy_defaults": policy_defaults,
         "disabled_groups": sorted(disabled_groups),
         "disabled_motor_ids": disabled_motor_ids,
+        "gravity_excluded_groups": gravity_excluded_groups,
+        "gravity_excluded_motor_ids": gravity_excluded_motor_ids,
         "groups": encoded,
         "direct_joints": dict(sorted(direct.items())),
     }

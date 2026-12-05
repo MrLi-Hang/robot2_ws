@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 
 test.beforeEach(async ({page}) => {
   await page.route('**/api/runtime', route => route.fulfill({json: {
-    control_mode: 'readonly', robot_model: 'half_body_robot',
+    control_mode: 'readonly', robot_model: 'demo_robot',
   }}));
   await page.route('**/api/motion/sources', route => route.fulfill({json: {
     sources: ['1-4.bvh', 'walk.bvh'],
@@ -11,12 +11,12 @@ test.beforeEach(async ({page}) => {
     sources: [{name: '1-4.bvh', saved: false}, {name: 'walk.bvh', saved: false}],
   }}));
   await page.route('**/api/models', route => route.fulfill({json: {
-    models: ['half_body_robot', 'robot_leg'],
+    models: ['demo_robot', 'robot_leg'],
   }}));
 });
 
 const job = { id: 'fixture', state: 'running', progress: 30, bvh_name: '动作.bvh',
-  urdf_name: 'robot.urdf', robot_name: 'half_body_robot', frames: 120, frame_time: .02,
+  urdf_name: 'robot.urdf', robot_name: 'demo_robot', frames: 120, frame_time: .02,
   joint_count: 18, source_joints: ['Spine3'], robot_links: ['base_link'], mapping: null };
 const preview = { times: [0, 1, 2], duration: 2,
   source: { names: ['Hips', 'Head'], parents: [-1, 0], frames: [[[0, 0, 1], [0, 0, 1.8]], [[0, 0, 1], [.2, 0, 1.8]], [[0, 0, 1], [.3, 0, 1.8]]] },
@@ -25,8 +25,8 @@ const preview = { times: [0, 1, 2], duration: 2,
 
 test('动作库标识已保存结果，改变单位后重新核对', async ({ page }) => {
   await page.routeWebSocket('ws://127.0.0.1:9090', socket => socket.close());
-  await page.route('**/robot_sim/models/half_body_robot/urdf/half_body_robot.urdf', route =>
-    route.fulfill({body: '<robot name="half_body_robot"/>', contentType: 'text/xml'}));
+  await page.route('**/robot_sim/models/demo_robot/urdf/demo_robot.urdf', route =>
+    route.fulfill({body: '<robot name="demo_robot"/>', contentType: 'text/xml'}));
   await page.route('**/api/motion/sources/status', route => route.fulfill({json: {
     sources: [{name: '1-4.bvh', saved: route.request().postDataJSON().scale === .01}],
   }}));
@@ -50,8 +50,8 @@ test('动作库标识已保存结果，改变单位后重新核对', async ({ pa
 
 test('保存状态的旧响应不会覆盖新转换选项', async ({ page }) => {
   await page.routeWebSocket('ws://127.0.0.1:9090', socket => socket.close());
-  await page.route('**/robot_sim/models/half_body_robot/urdf/half_body_robot.urdf', route =>
-    route.fulfill({body: '<robot name="half_body_robot"/>', contentType: 'text/xml'}));
+  await page.route('**/robot_sim/models/demo_robot/urdf/demo_robot.urdf', route =>
+    route.fulfill({body: '<robot name="demo_robot"/>', contentType: 'text/xml'}));
   let release!: () => void;
   let started!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });
@@ -84,8 +84,8 @@ test('调试页BVH播放在控制未就绪时显示原因并保留页面', async
     socket.onMessage(message => messages.push(message));
   });
   await page.route('**/api/actions', route => route.fulfill({json: {actions: []}}));
-  await page.route('**/robot_sim/models/half_body_robot/urdf/half_body_robot.urdf', route =>
-    route.fulfill({body: '<robot name="half_body_robot"/>', contentType: 'text/xml'}));
+  await page.route('**/robot_sim/models/demo_robot/urdf/demo_robot.urdf', route =>
+    route.fulfill({body: '<robot name="demo_robot"/>', contentType: 'text/xml'}));
   let submitted: Record<string, unknown> | undefined;
   await page.route('**/api/motion/jobs', route => {
     submitted = route.request().postDataJSON();
@@ -135,33 +135,6 @@ async function localSources(page: import('@playwright/test').Page) {
   await page.getByLabel('目标机器人模型', { exact: true }).selectOption('');
 }
 
-test('默认选动作库和当前模型，不上传文件也能转换独立肩关节动作', async ({ page }) => {
-  await page.routeWebSocket('ws://127.0.0.1:9090', socket => socket.close());
-  let submitted: Record<string, unknown> | undefined;
-  await page.route('**/robot_sim/models/half_body_robot/urdf/half_body_robot.urdf', route =>
-    route.fulfill({body: '<robot name="half_body_robot"/>', contentType: 'text/xml'}));
-  await page.route('**/api/motion/jobs', route => {
-    submitted = route.request().postDataJSON();
-    return route.fulfill({json: {...job, state: 'done', frames: 300,
-      source_joints: ['shoulder_l', 'shoulder_r', 'arm_l', 'arm_r'],
-      mapping: {mode: 'shoulders12', source_to_robot: preview.source_to_robot}}});
-  });
-  await page.route('**/api/motion/jobs/fixture/preview.json', route => route.fulfill({json: preview}));
-  await page.goto('/workbench/#/motion');
-  await expect(page.getByLabel('动作库 BVH', { exact: true })).toHaveValue('1-4.bvh');
-  await expect(page.getByLabel('目标机器人模型', { exact: true })).toHaveValue('half_body_robot');
-  await expect(page.getByRole('button', { name: '导入并转换' })).toBeEnabled();
-  await page.getByRole('button', { name: '导入并转换' }).click();
-  await expect(page.getByText('转换完成', { exact: true })).toBeVisible();
-  expect(submitted?.bvh_source).toBe('1-4.bvh');
-  expect(submitted?.up_axis).toBe('auto');
-  expect(submitted?.bvh_text).toBeUndefined();
-  expect(submitted?.urdf_name).toBe('half_body_robot.urdf');
-  expect(submitted?.urdf_text).toContain('half_body_robot');
-  await expect(page.getByText('骨架对应关系', {exact: true})).toHaveCount(0);
-  await expect(page.getByLabel('人体与机器人动作三维预览')).toBeVisible();
-});
-
 test('动作库记住选择，换目标模型时读取所选模型URDF', async ({ page }) => {
   await page.routeWebSocket('ws://127.0.0.1:9090', socket => socket.close());
   await page.route('**/api/runtime', route => route.fulfill({json: {control_mode: 'readonly', robot_model: ''}}));
@@ -181,7 +154,7 @@ test('动作库记住选择，换目标模型时读取所选模型URDF', async (
   await expect(page.getByLabel('目标机器人模型', {exact: true})).toHaveValue('robot_leg');
   await page.getByLabel('动作库 BVH', {exact: true}).selectOption('1-4.bvh');
   expect(await page.evaluate(() => sessionStorage.getItem('robot2.motionSource'))).toBe('1-4.bvh');
-  await page.getByLabel('目标机器人模型', {exact: true}).selectOption('half_body_robot');
+  await page.getByLabel('目标机器人模型', {exact: true}).selectOption('demo_robot');
   await page.getByLabel('目标机器人模型', {exact: true}).selectOption('robot_leg');
   await page.getByRole('button', { name: '导入并转换' }).click();
   await expect(page.getByRole('alert')).toContainText('fixture mapping unavailable');
@@ -210,8 +183,8 @@ test('恢复旧任务期间禁止新提交，恢复完成后可以导入', async
   });
   await page.route('**/api/motion/jobs', route => route.fulfill({json: {...job, state: 'done'}}));
   await page.route('**/api/motion/jobs/fixture/preview.json', route => route.fulfill({json: preview}));
-  await page.route('**/robot_sim/models/half_body_robot/urdf/half_body_robot.urdf', route =>
-    route.fulfill({body: '<robot name="half_body_robot"/>', contentType: 'text/xml'}));
+  await page.route('**/robot_sim/models/demo_robot/urdf/demo_robot.urdf', route =>
+    route.fulfill({body: '<robot name="demo_robot"/>', contentType: 'text/xml'}));
   try {
     await page.goto('/workbench/#/motion');
     await expect(page.getByLabel('动作库 BVH', {exact: true})).toHaveValue('1-4.bvh');

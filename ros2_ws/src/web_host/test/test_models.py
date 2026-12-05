@@ -140,19 +140,6 @@ def test_enumerate_arm_models_uses_root(tmp_path: Path) -> None:
 
 # --- 映射：解析顺序 ① 模型自带驱动配置 ---------------------------------------
 
-def test_model_joints_pins_current_half_body_model() -> None:
-    """钉住当前默认模型的内容，与 simulation_topology.yaml 逐条一致。"""
-    joints = simulation_model_joints('half_body_robot')
-    assert set(joints) == set(range(1, 19)), '必须是 1..18 连续——曾经漏掉 10..18'
-    assert joints[1] == 'joint_link1'
-    assert joints[9] == 'joint_link9'
-    assert joints[10] == 'joint_link1.1'   # 第二链首台
-    assert joints[18] == 'joint_link9.9'   # 第二链末台
-    # 两条链的关节名不能混：第一链无点号，第二链有点号
-    assert all('.' not in joints[i] for i in range(1, 10))
-    assert all('.' in joints[i] for i in range(10, 19))
-
-
 @pytest.mark.parametrize('bad', ['', '..', '../etc', 'a/b', 'nope_does_not_exist'])
 def test_model_joints_rejects_bad_model_names(bad: str) -> None:
     """非法模型名必须显式报错，不能悄悄返回空表或读到目录外。"""
@@ -401,23 +388,6 @@ def test_motor_library_missing_root_is_empty(tmp_path: Path) -> None:
     assert motor_library(tmp_path) == {}
 
 
-def test_coupled_metadata_does_not_flatten_current_wrists() -> None:
-    root = PKG.parent / "robot_description" / "models"
-    metadata = model_transmissions("half_body_robot", root)
-    groups = {g["name"]: g for g in metadata["groups"]}
-    assert groups["wrist_a"]["motors"] == [
-        {"name": "arm_joint8", "id": 8}, {"name": "arm_joint9", "id": 9}]
-    assert groups["wrist_a"]["joints"] == ["joint_link8", "joint_link9"]
-    assert groups["wrist_b"]["joints"] == ["joint_link8.8", "joint_link9.9"]
-    direct = model_transmissions("half_body_robot", root)["direct_joints"]
-    assert set(direct) == set(range(1, 19)) - {8, 9, 17, 18}
-    assert direct[1] == "joint_link1"
-    assert not groups["wrist_a"]["direct_mapping"]
-    assert groups["wrist_a"]["legacy_mapping_reason"] == "coupled_group_not_flattened"
-    assert all(g["legacy_mapping_reason"] is None
-               for g in groups.values() if g["direct_mapping"])
-
-
 def test_declared_invalid_transmission_metadata_cannot_use_legacy_alias(tmp_path: Path) -> None:
     config = tmp_path / "demo" / "config"
     config.mkdir(parents=True)
@@ -425,14 +395,6 @@ def test_declared_invalid_transmission_metadata_cannot_use_legacy_alias(tmp_path
         "motor_hardware:\n  transmissions_file: missing.yaml\n  motors:\n    a: {id: 1, joint: yaw}\n")
     with pytest.raises(ValueError, match="传动组"):
         model_transmissions("demo", tmp_path)
-
-
-def test_transmission_policy_defaults_come_from_model_yaml() -> None:
-    root = PKG.parent / "robot_description" / "models"
-    defaults = model_transmissions("half_body_robot", root)["policy_defaults"]
-    assert defaults[8] == {"kp": 0.008, "kd": 1.0}
-    assert defaults[9] == {"kp": 0.008, "kd": 1.0}
-    assert defaults[1] == {"kp": 30.0, "kd": 1.0}
 
 
 def test_sync_motor_params_yaml_updates_overrides_cleans_defaults_and_mirrors(tmp_path: Path) -> None:
@@ -636,3 +598,36 @@ def test_bff_execute_config_syncs_targets_with_t_kp_kd_max(tmp_path: Path) -> No
             "kp_max": 2500.0,
             "kd_max": 500.0,
         }
+
+
+def test_model_transmissions_marks_gravity_excluded_groups_and_ids(tmp_path):
+    cfg = tmp_path / "demo_robot/config"
+    cfg.mkdir(parents=True)
+    (cfg / "motor_driver.yaml").write_text(
+        "motor_hardware:\n"
+        "  gravity_excluded_motor_ids: [1]\n"
+        "  transmissions_file: transmissions.yaml\n"
+        "  motors:\n"
+        "    m1: {id: 1, joint: waist_yaw}\n"
+        "    m2: {id: 2}\n"
+        "    m3: {id: 3}\n"
+        "    m4: {id: 4, joint: shoulder}\n",
+        encoding="utf-8",
+    )
+    (cfg / "transmissions.yaml").write_text(
+        "transmissions:\n"
+        "  waist:\n"
+        "    plugin: transmission_interface/DifferentialTransmission\n"
+        "    actuators: [m2, m3]\n"
+        "    joints: [waist_pitch, waist_roll]\n"
+        "    actuator_reduction: [1, 1]\n"
+        "    joint_reduction: [1, 1]\n",
+        encoding="utf-8",
+    )
+    metadata = model_transmissions("demo_robot", tmp_path)
+    by_name = {g["name"]: g for g in metadata["groups"]}
+    assert by_name["direct_m1"].get("gravity_excluded") is True
+    assert by_name["waist"].get("gravity_excluded") is True
+    assert "gravity_excluded" not in by_name["direct_m4"]
+    assert metadata["gravity_excluded_groups"] == ["waist", "direct_m1"]
+    assert metadata["gravity_excluded_motor_ids"] == [1, 2, 3]

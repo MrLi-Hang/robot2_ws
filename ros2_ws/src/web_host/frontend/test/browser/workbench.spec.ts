@@ -26,16 +26,16 @@ async function connectFixture(page: Page, coupled = false, withControlStates = f
   await page.route("**/api/**", (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/runtime")
-      return route.fulfill({json: {control_mode: 'bench', robot_model: 'half_body_robot'}});
+      return route.fulfill({json: {control_mode: 'bench', robot_model: 'demo_robot'}});
     if (url.pathname === "/api/models")
       return route.fulfill({
-        json: { models: ["half_body_robot", "robot_leg"] },
+        json: { models: ["demo_robot", "robot_leg"] },
       });
     if (url.pathname === "/api/model-transmissions")
       return route.fulfill(
         url.searchParams.get("model") === "robot_leg"
           ? { status: 404, json: { error: "没有设备映射" } }
-          : { json: { model: "half_body_robot", driver_file: "/fixture/driver.yaml",
+          : { json: { model: "demo_robot", driver_file: "/fixture/driver.yaml",
               ...(topologyOnly ? {mapping_kind:'topology',hardware_ready:false,
                 hardware_block_reason:'传动参数待标定',driver_file:''} : {}),
               groups: coupled ? [{ name: "wrist", plugin: "transmission_interface/DifferentialTransmission",
@@ -86,13 +86,13 @@ async function connectFixture(page: Page, coupled = false, withControlStates = f
       ],
     },
     "/joint_states": {name: ["joint_link1"], position: [0.15], velocity: [0.2], effort: [0.1]},
-    "/control/status": {data: JSON.stringify({model:"half_body_robot",joint_names:["joint_link1"],
+    "/control/status": {data: JSON.stringify({model:"demo_robot",joint_names:["joint_link1"],
       joint_trajectory_ids:true,
       mode:"idle",reason:"no_setpoint",reject:"",gravity_enabled:false,effort_gain:1,
       feedback_fresh:true,controllers_ready:true,active_controllers:[],
       output_topic:"/motor/host_command_array",
       trajectory_output_topic:"/host_control/trajectory_controller/follow_joint_trajectory"})},
-    "/robot_transmission/status": {data: JSON.stringify({model:"half_body_robot",
+    "/robot_transmission/status": {data: JSON.stringify({model:"demo_robot",
       joint_names:["joint_link1"],joint_limits:{joint_link1:{lower:-1.57,upper:1.57}},trajectory_enabled:true,
       control_service:'/workbench_control/set_parameters_atomically',last_error:""})},
     "/bench/status": {
@@ -100,7 +100,7 @@ async function connectFixture(page: Page, coupled = false, withControlStates = f
         agent: { state: "stopped" },
         simulation: { state: "stopped" },
         motor_backend: { state: "stopped" },
-        gravity_feedforward: {fresh:true,pending:null,error:'',config:{model:'half_body_robot',effort_gain:1}},
+        gravity_feedforward: {fresh:true,pending:null,error:'',config:{model:'demo_robot',effort_gain:1}},
       }),
     },
     "/motor/system_status": {
@@ -119,12 +119,12 @@ async function connectFixture(page: Page, coupled = false, withControlStates = f
       position: [0.2, 0.1], velocity: [0, 0], effort: [0, 0] };
     fixtures["/motor/status_array"] = {statuses: [8,9].map(motor_id =>
       ({motor_id, online: true, lifecycle: 4, unified_fault_code: 0}))};
-    fixtures["/robot_transmission/status"] = {data: JSON.stringify({model: "half_body_robot",
+    fixtures["/robot_transmission/status"] = {data: JSON.stringify({model: "demo_robot",
       trajectory_enabled: true, joint_names: ["joint_link8", "joint_link9"],
       joint_limits: {joint_link8:{lower:-1.047,upper:1.047},joint_link9:{lower:-1.22,upper:1.22}},
       joint_velocity_limits: {joint_link8: 3.14, joint_link9: 3.14},
       control_service:'/workbench_control/set_parameters_atomically'})};
-    fixtures["/control/status"] = {data: JSON.stringify({model:"half_body_robot",
+    fixtures["/control/status"] = {data: JSON.stringify({model:"demo_robot",
       joint_trajectory_ids:true,
       joint_names:["joint_link8","joint_link9"],mode:"trajectory",reason:"ok",reject:"",
       feedback_fresh:true,controllers_ready:true,active_controllers:[],gravity_enabled:true,effort_gain:.8,output_topic:"/motor/host_command_array",
@@ -221,7 +221,7 @@ async function connectFixture(page: Page, coupled = false, withControlStates = f
           socket.send(JSON.stringify({op:'service_response',id:message.id,service:message.service,result:true,
             values:{ok:!gravityReply.error,error:gravityReply.error,status_json:JSON.stringify({gravity_feedforward:{
               fresh:true,pending:gravityReply.error?null:message.service.includes('/start_')?'start':'stop',
-              error:gravityReply.error,config:{model:'half_body_robot',effort_gain:1}}})}}));
+              error:gravityReply.error,config:{model:'demo_robot',effort_gain:1}}})}}));
           return;
         }
         if (message.service === '/motor/submit_policy') {
@@ -260,8 +260,8 @@ async function connectFixture(page: Page, coupled = false, withControlStates = f
         const response =
           message.service === "/bench/options"
             ? {
-                simulation_models: ["half_body_robot"],
-                mujoco_models: ["half_body_robot"],
+                simulation_models: ["demo_robot"],
+                mujoco_models: ["demo_robot"],
                 serial_ports_json: "[]",
                 can_interfaces_json: "[]",
               }
@@ -292,7 +292,7 @@ async function connectFixture(page: Page, coupled = false, withControlStates = f
         gravity_enabled:enabled,effort_gain:enabled?1:0,mode,
         active_controllers:['follow','trajectory'].includes(mode)?[mode+'_controller','gravity_controller']:[]})});
       const status={data:JSON.stringify({gravity_feedforward:{fresh:true,pending:null,error:'',
-        config:{model:'half_body_robot',effort_gain:enabled?1:0}}})};
+        config:{model:'demo_robot',effort_gain:enabled?1:0}}})};
       fixtures['/bench/status']=status;sendFeedback('/bench/status',status);
     },
     ackPolicy: () => {const request=policyRequests.at(-1)!;sendFeedback('/motor/config_result',{...request.ticket,kind:2,command:0,status:1,error_code:0,failed_targets:0,completed_targets:request.targets.length});},
@@ -322,11 +322,11 @@ test('主机明确报告独立传动后可控制部分在线电机关节', async
   await page.goto('/workbench/#/run');
   await expect(page.getByRole('checkbox',{name:'使能控制',exact:true})).toBeEnabled();
   fixture.sendFeedback('/robot_transmission/status',{data:JSON.stringify({
-    model:'half_body_robot',joint_names:['joint_link8'],trajectory_enabled:true,
+    model:'demo_robot',joint_names:['joint_link8'],trajectory_enabled:true,
     control_groups:[{name:'input_8',motors:[{id:8}],joints:['joint_link8']}],
     joint_limits:{joint_link8:{lower:-1,upper:1}}})});
   fixture.sendFeedback('/control/status',{data:JSON.stringify({
-    model:'half_body_robot',joint_names:['joint_link8'],feedback_fresh:true,controllers_ready:true,
+    model:'demo_robot',joint_names:['joint_link8'],feedback_fresh:true,controllers_ready:true,
     mode:'stopped',active_controllers:[],gravity_enabled:false,effort_gain:1,
     output_topic:'/motor/host_command_array',
     trajectory_output_topic:'/host_control/trajectory_controller/follow_joint_trajectory'})});
@@ -353,7 +353,7 @@ test('部分传动组可独立使能在线电机，混合状态仍可失能', as
   await expect(toggle).toBeEnabled();
   await expect(page.getByRole('button',{name:'失能电机',exact:true})).toBeHidden();
   fixture.sendFeedback('/robot_transmission/status',{data:JSON.stringify({
-    model:'half_body_robot',joint_names:['joint_link8'],trajectory_enabled:true,
+    model:'demo_robot',joint_names:['joint_link8'],trajectory_enabled:true,
     policy_defaults:{8:{kp:12,kd:.5}}})});
   await expect(toggle).toBeEnabled();
   await toggle.click();
@@ -380,12 +380,12 @@ test('主机跟随故障拒绝原因显示在使能区域并在恢复后清除',
   const result=page.locator('#jointControlResult');
   await expect(page.getByRole('checkbox',{name:'使能控制',exact:true})).toBeEnabled();
   fixture.sendFeedback('/robot_transmission/status',{data:JSON.stringify({
-    model:'half_body_robot',joint_names:['joint_link8'],trajectory_enabled:true,
+    model:'demo_robot',joint_names:['joint_link8'],trajectory_enabled:true,
     control_groups:[{name:'input_8',motors:[{id:8}],joints:['joint_link8']}],
     joint_limits:{joint_link8:{lower:-1,upper:1}}})});
   fixture.sendControlState(true);
   const status=(reject: string)=>({data:JSON.stringify({
-    model:'half_body_robot',joint_names:['joint_link8','joint_link9'],mode:'stopped',
+    model:'demo_robot',joint_names:['joint_link8','joint_link9'],mode:'stopped',
     reason:'跟随控制器故障',reject,gravity_enabled:false,effort_gain:1,
     feedback_fresh:true,controllers_ready:true,active_controllers:[],
     output_topic:'/motor/host_command_array',
@@ -548,7 +548,7 @@ test('重力开关等待主机确认，在跟随和动作模式均显示补偿�
   await expect(toggle).toBeDisabled();
   await expect(toggle).not.toBeChecked();
   expect(fixture.gravityRequests).toEqual([{service:'/bench/start_gravity_feedforward',
-    args:{model:'half_body_robot',joint_map:'',effort_gain:1}}]);
+    args:{model:'demo_robot',joint_map:'',effort_gain:1}}]);
   fixture.sendGravity(true);
   await expect(toggle).toBeChecked();
   await expect(status).toHaveText('已开启 · 待运动');
@@ -760,9 +760,9 @@ for (const width of [1333, 640]) {
 test("连接与切换模型自动同步只读反馈模型，不产生运动命令", async ({page}) => {
   const fixture = await connectFixture(page);
   await page.goto('/workbench/#/run');
-  await expect.poll(() => fixture.feedbackModels).toEqual(['half_body_robot']);
+  await expect.poll(() => fixture.feedbackModels).toEqual(['demo_robot']);
   await page.locator('.arm-model').selectOption('robot_leg');
-  await expect.poll(() => fixture.feedbackModels).toEqual(['half_body_robot', 'robot_leg']);
+  await expect.poll(() => fixture.feedbackModels).toEqual(['demo_robot', 'robot_leg']);
   expect(fixture.publishes.filter(p => !['/motor/system_command','/motor/config_request'].includes(p.topic))).toEqual([]);
   expect(fixture.errors).toEqual([]);
 });
@@ -771,7 +771,7 @@ test("其他页面选择模型后，当前页面不会定时抢回旧模型", as
   const fixture = await connectFixture(page);
   await page.clock.install();
   await page.goto('/workbench/#/run');
-  await expect.poll(() => fixture.feedbackModels).toEqual(['half_body_robot']);
+  await expect.poll(() => fixture.feedbackModels).toEqual(['demo_robot']);
   fixture.sendFeedback('/bench/status', {data: JSON.stringify({feedback: {
     state: 'running', source: 'firmware', model: 'other_arm',
     desired_model: 'other_arm', reason: '固件关节反馈', error: '',
@@ -783,7 +783,7 @@ test("其他页面选择模型后，当前页面不会定时抢回旧模型", as
     motor_id: 1, position: 0.333, velocity: 0, effort: 0, state_age_ms: 0,
   }]});
   await expect(page.locator('.motor-card')).toContainText('0.333');
-  expect(fixture.feedbackModels).toEqual(['half_body_robot']);
+  expect(fixture.feedbackModels).toEqual(['demo_robot']);
 });
 
 test('关节标题固定、选择不重排，滑块拖动发送且软限按关节保存', async ({page}) => {
@@ -904,19 +904,19 @@ test('手动放宽关节限位须经主机确认，刷新不自动改写主机�
   const editor = row.locator('[data-bound-editor="lower"]');
   await editor.fill('-1.5'); await editor.press('Enter');
   await expect.poll(() => fixture.limitRequests.length).toBe(1);
-  expect(fixture.limitRequests[0]).toMatchObject({model:'half_body_robot',joint_limits:{
+  expect(fixture.limitRequests[0]).toMatchObject({model:'demo_robot',joint_limits:{
     joint_link8:{lower:-1.5,upper:1.047},joint_link9:{lower:-1.22,upper:1.22}}});
   await expect(slider).toHaveAttribute('min','-1.047');
   await expect(slider).toBeDisabled();
-  expect(await page.evaluate(()=>localStorage.getItem('web_host.joint_limits.v1.half_body_robot'))).toBeNull();
+  expect(await page.evaluate(()=>localStorage.getItem('web_host.joint_limits.v1.demo_robot'))).toBeNull();
   await slider.evaluate(e => {e.value='-1.2';e.dispatchEvent(new Event('input',{bubbles:true}));});
   expect(fixture.publishes.filter(p=>p.topic==='/control/joint_target')).toHaveLength(0);
-  fixture.sendFeedback('/robot_transmission/status', {data:JSON.stringify({model:'half_body_robot',
+  fixture.sendFeedback('/robot_transmission/status', {data:JSON.stringify({model:'demo_robot',
     trajectory_enabled:true,joint_names:['joint_link8','joint_link9'],joint_limits:fixture.limitRequests[0].joint_limits,
     control_service:'/workbench_control/set_parameters_atomically'})});
   await expect(slider).toBeEnabled();
   await expect(row.locator('.joint-message')).toContainText('已回读确认');
-  await expect.poll(async()=>JSON.parse((await page.evaluate(()=>localStorage.getItem('web_host.joint_limits.v1.half_body_robot')))!))
+  await expect.poll(async()=>JSON.parse((await page.evaluate(()=>localStorage.getItem('web_host.joint_limits.v1.demo_robot')))!))
     .toMatchObject({joint_link8:{lower:-1.5,upper:1.047}});
   await slider.evaluate(e => {e.value='-1.2';e.dispatchEvent(new Event('input',{bubbles:true}));});
   await expect.poll(() => fixture.publishes.filter(p=>p.topic==='/control/joint_target').length).toBe(1);
@@ -943,7 +943,7 @@ test('主机拒绝关节限位后沿用生效范围，失败草稿不存储或�
   await expect(row.locator('.joint-message')).toContainText('主机拒绝关节限位');
   await expect(slider).toHaveAttribute('min','-1.047');
   await expect(slider).toBeEnabled();
-  expect(await page.evaluate(()=>localStorage.getItem('web_host.joint_limits.v1.half_body_robot'))).toBeNull();
+  expect(await page.evaluate(()=>localStorage.getItem('web_host.joint_limits.v1.demo_robot'))).toBeNull();
   await page.reload();
   await expect(slider).toHaveAttribute('min','-1.047');
   await expect(slider).toBeEnabled();
@@ -953,7 +953,7 @@ test('主机拒绝关节限位后沿用生效范围，失败草稿不存储或�
 });
 
 test('旧浏览器限位草稿不覆盖主机范围，未接入关节不能假提交成功',async({page})=>{
-  await page.addInitScript(()=>localStorage.setItem('web_host.joint_limits.v1.half_body_robot',
+  await page.addInitScript(()=>localStorage.setItem('web_host.joint_limits.v1.demo_robot',
     JSON.stringify({joint_link8:{lower:-9,upper:9}})));
   const fixture=await connectFixture(page,true);
   await page.goto('/workbench/#/run');
@@ -981,15 +981,230 @@ test('限位服务已受理但无真实回读时不能保存或显示生效',asy
   await input.fill('-1.5');await input.press('Enter');
   await expect(row.locator('.joint-message')).toContainText('回读未确认');
   await expect(row.locator('input[type="range"]')).toHaveAttribute('min','-1.047');
-  expect(await page.evaluate(()=>localStorage.getItem('web_host.joint_limits.v1.half_body_robot'))).toBeNull();
+  expect(await page.evaluate(()=>localStorage.getItem('web_host.joint_limits.v1.demo_robot'))).toBeNull();
   expect(fixture.limitRequests).toHaveLength(1);
+});
+
+const mockDemoUrdf = async (page: Page) => {
+  await page.route('**/robot_sim/models/demo_robot/urdf/demo_robot.urdf', route => route.fulfill({
+    contentType: 'application/xml',
+    body: '<robot name="demo_robot"><link name="base_link"/><link name="l1"/><link name="l8"/><link name="l9"/>'
+      + '<joint name="joint_link1" type="revolute"><parent link="base_link"/><child link="l1"/>'
+      + '<axis xyz="1 0 0"/><limit lower="-1.57" upper="1.57" effort="10" velocity="3.14"/></joint>'
+      + '<joint name="joint_link8" type="revolute"><parent link="base_link"/><child link="l8"/>'
+      + '<axis xyz="1 0 0"/><limit lower="-1.047" upper="1.047" effort="10" velocity="3.14"/></joint>'
+      + '<joint name="joint_link9" type="revolute"><parent link="base_link"/><child link="l9"/>'
+      + '<axis xyz="1 0 0"/><limit lower="-1.22" upper="1.22" effort="10" velocity="3.14"/></joint></robot>',
+  }));
+};
+
+test('左右一键设限位使用当前反馈位置立即提交，并支持单关节与全部恢复默认', async ({page}) => {
+  const fixture = await connectFixture(page, false);
+  await mockDemoUrdf(page);
+  fixture.setLimitReply(true, false);
+  await page.goto('/workbench/#/run');
+  await expect.poll(() => fixture.connections.count).toBeGreaterThan(0);
+
+  fixture.sendFeedback('/control/status', {
+    data: JSON.stringify({
+      model: 'demo_robot',
+      joint_names: ['joint_link8', 'joint_link9'],
+      mode: 'stopped',
+      reason: '',
+      reject: '',
+      gravity_enabled: false,
+      effort_gain: 1,
+      feedback_fresh: true,
+      controllers_ready: true,
+      active_controllers: [],
+      output_topic: '/motor/command',
+      trajectory_output_topic: '/host_control/trajectory_controller/follow_joint_trajectory',
+    }),
+  });
+  fixture.sendFeedback('/robot_transmission/status', {
+    data: JSON.stringify({
+      model: 'demo_robot',
+      trajectory_enabled: true,
+      joint_names: ['joint_link8', 'joint_link9'],
+      joint_limits: {joint_link8: {lower: -1.047, upper: 1.047}, joint_link9: {lower: -1.22, upper: 1.22}},
+      configured_joint_limits: {joint_link8: {lower: -1.047, upper: 1.047}, joint_link9: {lower: -1.22, upper: 1.22}},
+      custom_joint_limit_names: [],
+      control_service: '/workbench_control/set_parameters_atomically',
+    }),
+  });
+
+  const row = page.locator('#jointRows [data-joint="joint_link8"]');
+  const captureLower = row.locator('[data-capture="lower"]');
+  const captureUpper = row.locator('[data-capture="upper"]');
+  await expect(captureLower).toBeDisabled();
+
+  fixture.sendFeedback('/joint_states', {
+    name: ['joint_link8', 'joint_link9'],
+    position: [-0.42, 0.1],
+    velocity: [0, 0],
+    effort: [0, 0],
+  });
+  await expect(captureLower).toBeEnabled();
+  await expect(captureUpper).toBeEnabled();
+
+  await captureLower.click();
+  await expect.poll(() => fixture.limitRequests.length).toBe(1);
+  expect(fixture.limitRequests[0]).toMatchObject({
+    model: 'demo_robot',
+    joint_limits: {joint_link8: {lower: -0.42, upper: 1.047}},
+  });
+  fixture.sendFeedback('/robot_transmission/status', {
+    data: JSON.stringify({
+      model: 'demo_robot',
+      trajectory_enabled: true,
+      joint_names: ['joint_link8', 'joint_link9'],
+      joint_limits: fixture.limitRequests[0].joint_limits,
+      configured_joint_limits: fixture.limitRequests[0].joint_limits,
+      custom_joint_limit_names: ['joint_link8'],
+      control_service: '/workbench_control/set_parameters_atomically',
+    }),
+  });
+  await expect(row).toHaveClass(/is-custom/);
+  await expect(row.locator('.joint-message')).toHaveAttribute('title', /已将当前位置 -0.420 rad 设为下限/);
+  await expect(row.locator('[data-bound="lower"]')).toHaveText('-0.420');
+
+  fixture.sendFeedback('/joint_states', {
+    name: ['joint_link8', 'joint_link9'],
+    position: [0.35, 0.1],
+    velocity: [0, 0],
+    effort: [0, 0],
+  });
+  await captureUpper.click();
+  await expect.poll(() => fixture.limitRequests.length).toBe(2);
+  expect(fixture.limitRequests[1]).toMatchObject({
+    model: 'demo_robot',
+    joint_limits: {joint_link8: {lower: -0.42, upper: 0.35}},
+  });
+  fixture.sendFeedback('/robot_transmission/status', {
+    data: JSON.stringify({
+      model: 'demo_robot',
+      trajectory_enabled: true,
+      joint_names: ['joint_link8', 'joint_link9'],
+      joint_limits: fixture.limitRequests[1].joint_limits,
+      configured_joint_limits: fixture.limitRequests[1].joint_limits,
+      custom_joint_limit_names: ['joint_link8'],
+      control_service: '/workbench_control/set_parameters_atomically',
+    }),
+  });
+  await expect(row.locator('[data-bound="upper"]')).toHaveText('0.350');
+
+  // 单关节恢复默认
+  await row.locator('[data-reset-limit]').click();
+  await expect.poll(() => fixture.limitRequests.length).toBe(3);
+  expect(fixture.limitRequests[2]).toEqual({
+    model: 'demo_robot',
+    joint_limits: {joint_link9: {lower: -1.22, upper: 1.22}},
+  });
+  fixture.sendFeedback('/robot_transmission/status', {
+    data: JSON.stringify({
+      model: 'demo_robot',
+      trajectory_enabled: true,
+      joint_names: ['joint_link8', 'joint_link9'],
+      joint_limits: {joint_link8: {lower: -1.047, upper: 1.047}, joint_link9: {lower: -1.22, upper: 1.22}},
+      configured_joint_limits: {joint_link8: {lower: -1.047, upper: 1.047}, joint_link9: {lower: -1.22, upper: 1.22}},
+      custom_joint_limit_names: ['joint_link9'],
+      control_service: '/workbench_control/set_parameters_atomically',
+    }),
+  });
+  await expect(row).not.toHaveClass(/is-custom/);
+
+  // 全部恢复默认
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('#btnResetAllLimits').click();
+  await expect.poll(() => fixture.limitRequests.length).toBe(4);
+  expect(fixture.limitRequests[3]).toEqual({model: 'demo_robot', joint_limits: {}});
+  fixture.sendFeedback('/robot_transmission/status', {
+    data: JSON.stringify({
+      model: 'demo_robot',
+      trajectory_enabled: true,
+      joint_names: ['joint_link8', 'joint_link9'],
+      joint_limits: {joint_link8: {lower: -1.047, upper: 1.047}, joint_link9: {lower: -1.22, upper: 1.22}},
+      configured_joint_limits: {joint_link8: {lower: -1.047, upper: 1.047}, joint_link9: {lower: -1.22, upper: 1.22}},
+      custom_joint_limit_names: [],
+      control_service: '/workbench_control/set_parameters_atomically',
+    }),
+  });
+  await expect(page.locator('#btnResetAllLimits')).toBeHidden();
+  expect(fixture.errors).toEqual([]);
+});
+
+test('纯重力补偿态和耦合关节允许一键设限位，运动控制器激活时禁用', async ({page}) => {
+  const fixture = await connectFixture(page, false);
+  await mockDemoUrdf(page);
+  fixture.setLimitReply(true, false);
+  await page.goto('/workbench/#/run');
+  await expect.poll(() => fixture.connections.count).toBeGreaterThan(0);
+  const row = page.locator('#jointRows [data-joint="joint_link8"]');
+  fixture.sendFeedback('/joint_states', {
+    name: ['joint_link8', 'joint_link9'],
+    position: [-0.25, 0.1],
+    velocity: [0, 0],
+    effort: [0, 0],
+  });
+  fixture.sendFeedback('/robot_transmission/status', {
+    data: JSON.stringify({
+      model: 'demo_robot',
+      trajectory_enabled: true,
+      joint_names: ['joint_link8', 'joint_link9'],
+      dynamic_joint_names: ['joint_link8'],
+      joint_limits: {joint_link8: {lower: -0.5, upper: 0.5}, joint_link9: {lower: -1.22, upper: 1.22}},
+      configured_joint_limits: {joint_link8: {lower: -1.047, upper: 1.047}, joint_link9: {lower: -1.22, upper: 1.22}},
+      custom_joint_limit_names: [],
+      control_service: '/workbench_control/set_parameters_atomically',
+    }),
+  });
+  fixture.sendFeedback('/control/status', {
+    data: JSON.stringify({
+      model: 'demo_robot',
+      joint_names: ['joint_link8', 'joint_link9'],
+      mode: 'gravity',
+      gravity_enabled: true,
+      effort_gain: 1,
+      output_topic: '/motor/command',
+      trajectory_output_topic: '/host_control/trajectory_controller/follow_joint_trajectory',
+      feedback_fresh: true,
+      controllers_ready: true,
+      active_controllers: ['gravity_controller'],
+    }),
+  });
+  await expect(row.locator('[data-capture="lower"]')).toBeEnabled();
+  await expect(row.locator('[data-bound="lower"]')).toBeEnabled();
+
+  await row.locator('[data-capture="lower"]').click();
+  await expect.poll(() => fixture.limitRequests.length).toBe(1);
+  expect(fixture.limitRequests[0]).toMatchObject({
+    model: 'demo_robot',
+    joint_limits: {joint_link8: {lower: -0.25, upper: 1.047}},
+  });
+
+  fixture.sendFeedback('/control/status', {
+    data: JSON.stringify({
+      model: 'demo_robot',
+      joint_names: ['joint_link8', 'joint_link9'],
+      mode: 'follow',
+      gravity_enabled: true,
+      effort_gain: 1,
+      output_topic: '/motor/command',
+      trajectory_output_topic: '/host_control/trajectory_controller/follow_joint_trajectory',
+      feedback_fresh: true,
+      controllers_ready: true,
+      active_controllers: ['follow_controller', 'gravity_controller'],
+    }),
+  });
+  await expect(row.locator('[data-capture="lower"]')).toBeDisabled();
+  expect(fixture.errors).toEqual([]);
 });
 
 test('主机未就绪时仍可使能在线电机，关节目标显示阻塞原因',async({page})=>{
   const fixture=await connectFixture(page,true);
   await page.goto('/workbench/#/run');
   await expect(page.locator('#jointControlEnabled')).toBeEnabled();
-  const status={model:'half_body_robot',joint_names:['joint_link8','joint_link9'],
+  const status={model:'demo_robot',joint_names:['joint_link8','joint_link9'],
     mode:'stopped',gravity_enabled:false,effort_gain:1,
     output_topic:'/motor/host_command_array',trajectory_output_topic:'/host_control/trajectory_controller/follow_joint_trajectory',
     feedback_fresh:false,controllers_ready:true,active_controllers:[]};
@@ -1159,7 +1374,7 @@ test('已下发使能的就绪电机可发送首个关节目标，无需先变�
   expect((disabled.targets as {enabled:boolean}[]).every(target=>!target.enabled)).toBe(true);
   fixture.sendControlState(false);
   await expect(page.getByRole('checkbox',{name:'使能控制',exact:true})).not.toBeChecked();
-  const stoppedStatus = {model:'half_body_robot',
+  const stoppedStatus = {model:'demo_robot',
     joint_names:['joint_link8','joint_link9'],mode:'stopped',reject:'JTC 到位误差超限',
     feedback_fresh:true,controllers_ready:true,active_controllers:[],gravity_enabled:false,effort_gain:1,
     output_topic:'/motor/host_command_array',
@@ -1191,7 +1406,7 @@ test('滑块无需松手连续发送最新目标，松手不重复，关闭控�
   await expect.poll(()=>sent().length).toBe(2);
   expect(sent()[1].msg.position).toEqual([.27]);
   await slider.evaluate(e=>e.dispatchEvent(new Event('change',{bubbles:true})));
-  fixture.sendFeedback('/robot_transmission/status',{data:JSON.stringify({model:'half_body_robot',
+  fixture.sendFeedback('/robot_transmission/status',{data:JSON.stringify({model:'demo_robot',
     trajectory_enabled:false,joint_names:['joint_link8','joint_link9'],joint_limits:{joint_link8:{lower:-1.047,upper:1.047},joint_link9:{lower:-1.22,upper:1.22}},last_error:''})});
   await expect(page.getByRole('checkbox',{name:'使能控制',exact:true})).not.toBeChecked();
   await expect(slider).toBeDisabled();
@@ -1321,7 +1536,7 @@ test('所选电机失能后可设零，取消不发送，设备终态才显示�
   fixture.sendFeedback('/motor/device_param_report',{count:2,entries:[8,9].map(motor_id=>({motor_id,
     rec_node_id:motor_id,rec_t_max:300,rec_kp_max:2500,rec_kd_max:500,rec_pos_min:-1,rec_pos_max:1,rec_vel_limit:2,
     rec_torque_limit:3,rec_safety:1,rec_direction:0}))});
-  fixture.sendFeedback('/control/status',{data:JSON.stringify({model:'half_body_robot',
+  fixture.sendFeedback('/control/status',{data:JSON.stringify({model:'demo_robot',
     joint_names:['joint_link8','joint_link9'],mode:'stopped',active_controllers:[],pending_goal_ids:[],
     feedback_fresh:true,controllers_ready:true,gravity_enabled:false,effort_gain:1,output_topic:'/motor/host_command_array',
     trajectory_output_topic:'/host_control/trajectory_controller/follow_joint_trajectory'})});
@@ -1730,7 +1945,7 @@ test('方向设置与驱动板保存仅针对失能单电机', async ({page}) =>
   fixture.sendFeedback('/motor/device_param_report',{count:2,entries:[8,9].map(motor_id=>({motor_id,
     rec_node_id:motor_id,rec_t_max:300,rec_kp_max:2500,rec_kd_max:500,rec_pos_min:-1,rec_pos_max:1,rec_vel_limit:2,
     rec_torque_limit:3,rec_safety:1,rec_direction:0}))});
-  fixture.sendFeedback('/control/status',{data:JSON.stringify({model:'half_body_robot',joint_names:['joint_link8','joint_link9'],
+  fixture.sendFeedback('/control/status',{data:JSON.stringify({model:'demo_robot',joint_names:['joint_link8','joint_link9'],
     mode:'stopped',feedback_fresh:true,controllers_ready:true,gravity_enabled:false,effort_gain:1,active_controllers:[],pending_goal_ids:[],
     output_topic:'/motor/host_command_array',trajectory_output_topic:'/host_control/trajectory_controller/follow_joint_trajectory'})});
   await page.getByRole('group',{name:'电机列表',exact:true}).getByRole('button',{name:/电机 8/}).click();
@@ -1807,7 +2022,7 @@ test('T_max、Kp_max 与 Kd_max 仅在失能态可设置并发送 field 6/8/9', 
     rec_node_id: 8, rec_t_max: 300, rec_kp_max: 2500, rec_kd_max: 500,
     rec_pos_min: -1, rec_pos_max: 1, rec_vel_limit: 2,
     rec_torque_limit: 3, rec_safety: 0, rec_direction: 0}]});
-  fixture.sendFeedback('/control/status', {data: JSON.stringify({model: 'half_body_robot', joint_names: ['joint_link8'],
+  fixture.sendFeedback('/control/status', {data: JSON.stringify({model: 'demo_robot', joint_names: ['joint_link8'],
     mode: 'stopped', feedback_fresh: true, controllers_ready: true, gravity_enabled: false, effort_gain: 1,
     active_controllers: [], pending_goal_ids: [],
     output_topic: '/motor/host_command_array', trajectory_output_topic: '/host_control/trajectory_controller/follow_joint_trajectory'})});

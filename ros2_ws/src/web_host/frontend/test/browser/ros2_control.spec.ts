@@ -26,8 +26,8 @@ async function fixture(page: Page) {
     }
     if(path.startsWith('/vendor/')) return route.fulfill({contentType:'text/javascript',body:readFileSync(resolve('../web'+path),'utf8')});
     if(path==='/roslib.min.js') return route.fulfill({contentType:'text/javascript',body:''});
-    if(path==='/api/models') return route.fulfill({json:{models:['half_body_robot']}});
-    if(path==='/api/model-transmissions') return route.fulfill({json:{model:'half_body_robot',direct_joints:{1:'elbow'}}});
+    if(path==='/api/models') return route.fulfill({json:{models:['full_body_robot']}});
+    if(path==='/api/model-transmissions') return route.fulfill({json:{model:'full_body_robot',direct_joints:{1:'elbow'}}});
     if(path==='/api/actions') return route.fulfill({json:{actions:[]}});
     return route.abort();
   });

@@ -13,9 +13,9 @@ test('整合预览仅消费模拟状态，导航与重连不产生运动授权',
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
-    if (path === '/api/runtime') return route.fulfill({json: {control_mode: 'bench', robot_model: 'half_body_robot'}});
-    if (path === '/api/models') return route.fulfill({json: {models: ['half_body_robot']}});
-    if (path === '/api/model-transmissions') return route.fulfill({json: {model: 'half_body_robot', groups: [], direct_joints: {}}});
+    if (path === '/api/runtime') return route.fulfill({json: {control_mode: 'bench', robot_model: 'full_body_robot'}});
+    if (path === '/api/models') return route.fulfill({json: {models: ['full_body_robot']}});
+    if (path === '/api/model-transmissions') return route.fulfill({json: {model: 'full_body_robot', groups: [], direct_joints: {}}});
     return route.fulfill({json: {actions: [], motor_types: {}}});
   });
   await page.routeWebSocket('ws://127.0.0.1:9090', socket => {
